@@ -15,7 +15,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from rcl_interfaces.srv import SetParametersAtomically
 from rclpy.parameter import Parameter
-from eddy_driver.msg import EddyFrame
+from eddy_driver.msg import EddyFrame, EddyChannelMean
 from inspection_interfaces.msg import UltrasoundFrame
 import yaml
 
@@ -49,18 +49,33 @@ class OperationsNode(Node):
                                      self.camera_operation if config.get('hardware', {}).get('start_mindvision', True) else None,
                                      self.vision_call if vision_enabled else None)
         self.subscriptions_owned = []
-        for topic in config["required_topics"]:
-            kind = EddyFrame if topic == "/eddy/data" else CustomMsg if topic == "/livox/lidar" else Imu if topic == "/livox/imu" else Image
+        _, _, monitored_topics = self.operations.collection_selection({})
+        self.chassis_health = None
+        if "/duct_robot/telemetry/chassis" in monitored_topics:
+            self.chassis_health = self.create_publisher(String, "/inspection/chassis/health", qos_profile_sensor_data)
+        for topic in monitored_topics:
+            kind = (EddyFrame if topic == "/eddy/data" else EddyChannelMean if topic == "/eddy/channel_mean"
+                    else CustomMsg if topic == "/livox/lidar" else Imu if topic in ("/livox/imu", "/livox/imu_raw") else Image)
+            if topic in ("/duct_robot/telemetry/chassis", "/duct_robot/driver/control_authority"):
+                from duct_robot_msgs.msg import ChassisTelemetry, ControlAuthorityState
+                kind = ChassisTelemetry if topic.endswith("/chassis") else ControlAuthorityState
             self.subscriptions_owned.append(self.create_subscription(kind, topic, lambda msg, t=topic: self.seen(t, msg), qos_profile_sensor_data))
         for topic in ('/d405/camera/color/image_raw', '/d405/camera/depth/image_rect_raw'):
-            if topic not in config['required_topics']:
+            if topic not in monitored_topics:
                 self.subscriptions_owned.append(self.create_subscription(Image, topic, lambda msg, t=topic: self.seen(t, msg), qos_profile_sensor_data))
         self.subscriptions_owned.extend([
+            self.create_subscription(String, '/d405/recovery/status', self.camera_recovery, 1),
             self.create_subscription(String, '/vision/d405_seam/result', self.vision_result, 10),
             self.create_subscription(String, '/weld_tracking/selection_status', self.selection_reply, 10),
             self.create_subscription(String, '/vision/d405_seam/diagnostics', self.vision_diagnostic, 10)])
         self.command_sub = self.create_subscription(String, "/inspection/operations/command", self.command, 32)
         self.timer = self.create_timer(.5, self.operations.tick)
+
+    def camera_recovery(self, message):
+        try:
+            self.operations.camera_recovery_status(json.loads(message.data))
+        except (ValueError, TypeError):
+            self.get_logger().warning('D405 recovery status is invalid')
 
     def vision_call(self, name, request=None):
         if name == 'select_candidate':
@@ -159,6 +174,11 @@ class OperationsNode(Node):
             with self.live_lock:
                 self.live[topic] = time.monotonic()
             return
+        if topic == "/duct_robot/telemetry/chassis":
+            valid = msg.connected and msg.chassis_feedback_valid and msg.header.stamp.sec > 0
+            self.chassis_health.publish(String(data="online" if valid else "invalid"))
+            if not valid:
+                return
         if msg.header.stamp.sec <= 0:
             return
         if isinstance(msg, Image) and (not msg.data or msg.width <= 0 or msg.height <= 0):

@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("SYSTEM_LIVE_TEST") != "1", reaso
 
 
 @pytest.mark.skipif(not os.environ.get("SYSTEM_EXPECT_MISSING_TOPIC"), reason="requires a known disconnected stream")
-def test_missing_camera_blocks_recording_and_keeps_other_previews(browser):
+def test_missing_camera_marks_gap_and_keeps_recording_and_other_previews(browser):
     missing = os.environ["SYSTEM_EXPECT_MISSING_TOPIC"]
     assert missing in load_system_config()["required_topics"]
     browser.open("http://127.0.0.1:8080")
@@ -26,23 +26,25 @@ def test_missing_camera_blocks_recording_and_keeps_other_previews(browser):
     browser.wait("['mindvision','fisheye'].every(k=>window.tankConsole.snapshot().streams[k].displayed>2)", timeout=20)
     browser.wait("!document.getElementById('quick-start').disabled", timeout=10)
     browser.click("quick-start")
-    browser.wait("window.tankConsole.snapshot().task?.status==='failed'", timeout=15)
-    snapshot = browser.js("return window.tankConsole.snapshot()")
-    assert missing in snapshot["task"]["error"]
-    assert not snapshot["task"].get("run_id")
-    assert not snapshot["task"].get("complete")
-    assert any(check["label"] == missing and check["status"] == "failed"
-               for check in snapshot["task"]["preflight_checks"])
-    # A data fault must not bring down the operations service or live preview.
-    frames = snapshot["streams"]["fisheye"]["displayed"]
-    browser.wait("window.tankConsole.snapshot().streams.fisheye.displayed>" + str(frames), timeout=5)
-    (runtime_root() / 'web_console/missing-camera-acceptance.json').write_text(
-        json.dumps({"passed": True, "missing_topic": missing, "task": snapshot["task"],
-                    "other_previews_alive": True}, ensure_ascii=False, indent=2))
+    try:
+        browser.wait("window.tankConsole.snapshot().task?.status==='recording'", timeout=20)
+        browser.wait("(window.tankConsole.snapshot().task?.missing_topics || []).includes(" + json.dumps(missing) + ")", timeout=10)
+        snapshot = browser.js("return window.tankConsole.snapshot()")
+        assert snapshot["task"]["run_id"] and snapshot["task"]["data_continuity"] == "gaps"
+        assert any(check["label"] == missing and check["status"] == "warning"
+                   for check in snapshot["task"]["preflight_checks"])
+        frames = snapshot["streams"]["fisheye"]["displayed"]
+        browser.wait("window.tankConsole.snapshot().streams.fisheye.displayed>" + str(frames), timeout=5)
+        (runtime_root() / 'web_console/missing-camera-acceptance.json').write_text(
+            json.dumps({"passed": True, "missing_topic": missing, "task": snapshot["task"],
+                        "other_previews_alive": True}, ensure_ascii=False, indent=2))
+    finally:
+        browser.click("quick-stop")
+        browser.wait("['incomplete','complete','failed'].includes(window.tankConsole.snapshot().task?.status)", timeout=45)
 
 
 @pytest.mark.skipif(os.environ.get("SYSTEM_EXPECT_STREAM_INTERRUPTION") != "1", reason="requires a known failing camera")
-def test_camera_interruption_closes_recording_as_incomplete(browser):
+def test_camera_interruption_continues_until_manual_stop(browser):
     from websockets.sync.client import connect
     # Start at the first genuinely ready observation after a scoped restart.
     deadline = time.monotonic() + 30
@@ -66,17 +68,20 @@ def test_camera_interruption_closes_recording_as_incomplete(browser):
                 time.sleep(.2)
             assert run_id is not None, result
             browser.open("http://127.0.0.1:8080")
+            browser.wait("window.tankConsole.snapshot().task?.data_continuity==='gaps'", timeout=30)
+            ongoing = browser.js("return window.tankConsole.snapshot().task")
+            assert ongoing['status'] == 'recording' and ongoing['run_id'] == run_id
+            command("collection.stop", "fault-manual-stop", {"run_id": run_id})
             browser.wait("window.tankConsole.snapshot().task?.status==='incomplete'", timeout=30)
             task = browser.js("return window.tankConsole.snapshot().task")
             assert task["run_id"] == run_id
             assert task["complete"] is False
             assert task["writer_closed"] and task["mcap_valid"]
-            assert "数据中断" in task["message"]
-            assert any(c["status"] == "failed" for c in task["stream_checks_at_stop"])
+            assert task["data_continuity"] == "gaps" and task["stream_interruptions"]
             record = json.loads((Path(task["run_directory"]) / 'run.json').read_text())
             assert record["complete"] is False
-            assert record["required_topics"] == config["required_topics"]
-            assert record["collection_profile"] == config["collection_profile"]
+            assert set(config["required_topics"]).issubset(record["required_topics"])
+            assert record["collection_profile"] == config.get("collection_profile", {"id": "full_system", "label": "整机采集"})
             (runtime_root() / 'web_console/interruption-acceptance.json').write_text(
                 json.dumps({"passed": True, "scope": "real camera fault handling", "task": task}, ensure_ascii=False, indent=2))
         finally:

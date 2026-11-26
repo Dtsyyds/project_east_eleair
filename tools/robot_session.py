@@ -218,14 +218,17 @@ def preflight(args):
     return errors
 
 
-def stop_children(children, slam_children=()):
+def stop_children(children, slam_children=(), camera_children=()):
     """只停止本次会话的进程组，先 SIGINT 允许 rosbag2 收尾，不广泛 pkill。"""
     for process in children:
         if process.poll() is None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGINT)
     started = time.monotonic()
-    deadlines = {p: started + (150 if p in slam_children else 12) for p in children}
+    # Camera supervisor drains operations (up to 55s), bridge (30s), and
+    # hardware (30s). Do not kill it after 12s while descendants still own USB.
+    deadlines = {p: started + (150 if p in slam_children else 130 if p in camera_children else 12)
+                 for p in children}
     terminated = set()
     while any(p.poll() is None for p in children):
         now = time.monotonic()
@@ -281,7 +284,7 @@ def main(argv=None):
         except BlockingIOError:
             print('已有集成会话运行，请在原终端 Ctrl+C 后再启动', file=sys.stderr)
             return 2
-        children, logs, slam_children = [], [], []
+        children, logs, slam_children, camera_children = [], [], [], []
         stopped = False
         def request_stop(signum, frame):
             nonlocal stopped
@@ -306,6 +309,8 @@ def main(argv=None):
                     children.append(process)
                     if name == "slam":
                         slam_children.append(process)
+                    if name == "camera":
+                        camera_children.append(process)
                 reported = set()
                 while not stopped:
                     for (name, _), process in zip(launch_plan(args, config), children):
@@ -319,7 +324,7 @@ def main(argv=None):
                                 break
                     time.sleep(.2)
             finally:
-                stop_children(children, slam_children)
+                stop_children(children, slam_children, camera_children)
                 for log in logs:
                     log.close()
                 for sig, handler in old.items():

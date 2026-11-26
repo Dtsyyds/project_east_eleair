@@ -13,10 +13,12 @@
 <script defer src="connection_config.js?v=20261110-merged"></script>
 <script defer="" src="replay.js"></script>
 <script defer="" src="camera_tuning.js"></script>
+<script defer="" src="model_workbench.js?v=20261117-availability"></script>
+<script defer src="mission_status.js?v=tank-mission-c-v1"></script>
 <script defer="" src="vision.js?v=20261105-chassis-link"></script>
 <script defer="" src="vehicle_model.js?v=20261109-r6-full-restored"></script>
 <script defer="" src="lidar_preview.js?v=20261109-r6-full-restored"></script>
-<script defer="" src="console.js?v=20261109-lidar-restored"></script>
+<script defer="" src="console.js?v=20261126-eddy9"></script>
 <link href="takeover_notice.css?v=20261110-merged" rel="stylesheet"/>
 <script defer src="takeover_notice.js?v=20261110-merged"></script>
 <script defer src="robot_embed.js?v=20261110-merged"></script>
@@ -34,6 +36,7 @@
 <button aria-controls="view-replay" aria-current="false" data-view="replay"><svg aria-hidden="true" class="icon"><use href="#icon-play"></use></svg><span>数据回放</span></button>
 <button aria-controls="view-events" aria-current="false" data-view="events"><svg aria-hidden="true" class="icon"><use href="#icon-events"></use></svg><span>事件与数据</span></button>
 <button aria-controls="view-devices" aria-current="false" data-view="devices"><svg aria-hidden="true" class="icon"><use href="#icon-devices"></use></svg><span>设备与调试</span></button>
+<button aria-controls="view-models" data-view="models"><span>数据与模型</span></button>
 </nav><div class="sidebar-note"><span class="eyebrow">INSPECTION CONSOLE</span><p>感知 · 巡检 · 记录</p><small>运行状态以设备回传为准</small></div></aside>
 <div class="operations-dock"><header class="topbar">
 <div class="brand">
@@ -53,7 +56,22 @@
 <button class="primary" disabled="" id="measure-thickness"><svg aria-hidden="true" class="icon"><use href="#icon-measure"></use></svg>一键测厚</button>
 <strong aria-live="polite" id="thickness-result">厚度：—</strong>
 </div><p class="muted" id="measurement-message" role="status">连接后可启动采集或测厚。</p></section></div>
-<main id="workspace" tabindex="-1"><section aria-labelledby="title-realtime" class="view active" id="view-realtime"><div class="page-heading"><div><h2 id="title-realtime">实时巡检</h2></div></div><div class="monitor-layout"><div class="camera-grid preview-grid">
+<main id="workspace" tabindex="-1"><section class="view" id="view-models"><section class="panel">
+<h2>数据与模型</h2><p>先在实时巡检中开始图片采集、保存原图并停止采集，再刷新数据集。仅标注可见焊缝左右边界，中心路径由两边界生成。标注坐标为原图像素，不是车体运动路径。</p>
+<p id="model-availability" class="reason muted" role="status"></p>
+<div class="toolbar"><button id="model-refresh" data-model-action="list">刷新数据与任务</button><select id="model-dataset" aria-label="数据集"></select><button id="model-open" data-model-action="sample">打开原图</button></div>
+<div class="toolbar"><button id="model-prev" data-model-action="sample">上一张</button><span id="model-position"></span><button id="model-next" data-model-action="sample">下一张</button><select id="model-side"><option value="left_xy">标左边界</option><option value="right_xy">标右边界</option></select><button id="model-undo">撤销当前侧点</button><button id="model-clear">清空草稿</button></div>
+<canvas id="model-canvas" style="width:100%;max-width:960px;height:auto;touch-action:none;background:#111" aria-label="原图焊缝边界标注"></canvas>
+<p>每侧至少 6 点，按原图纵向标注；未保存草稿切换图片时会提示。无焊缝图片可作为负样本。</p>
+<div class="toolbar"><label><input id="model-negative" type="checkbox">人工确认无目标焊缝</label><label>标注人 <input id="model-author" maxlength="80"></label><label>物理样件/场景组 <input id="model-group" maxlength="96" placeholder="plate01_viewA"></label><label>用途 <select id="model-split"><option value="train">训练</option><option value="val">验证</option><option value="test">留出测试</option></select></label><button id="model-save" data-model-action="label">保存人工标注</button></div>
+<p>同一物理样件或相邻视角使用同一组，组不能跨集合。完整标注且同时具有训练、验证、测试组后才可训练。替换要求测试集中包含有焊缝和无焊缝样本，且相对原模型覆盖、召回、误差、误报均不退化；通过不代表实机验收。</p>
+<div class="toolbar"><label>训练轮数 <input id="model-epochs" type="number" min="1" max="100" value="24"></label><button id="model-train" data-model-action="train">开始离线训练与评估</button><button id="model-cancel" data-model-action="cancel">停止当前训练</button></div>
+<p id="model-job-status" role="status"></p><select id="model-job" aria-label="候选任务"></select>
+<div class="toolbar"><button id="model-activate" data-model-action="activate">替换为所选合格模型</button><button id="model-rollback" data-model-action="rollback">回退上一模型</button></div>
+<p id="model-current"></p><p id="model-message" role="status">模型工作台默认关闭，等待服务能力。</p>
+<p>替换只改变下次人工启动视觉时的加载版本，不启动识别或底盘。训练使用现有独立环境，缺少依赖时明确失败，不自动安装。</p>
+</section></section>
+<section aria-labelledby="title-realtime" class="view active" id="view-realtime"><div class="page-heading"><div><h2 id="title-realtime">实时巡检</h2></div></div><div class="monitor-layout"><div class="camera-grid preview-grid">
 <section class="panel video-card video-secondary" data-stream="depth_camera">
 <div class="video-title"><h2><svg aria-hidden="true" class="icon"><use href="#icon-camera"></use></svg>D405</h2><span class="rate-pair">接收 <b id="depth_camera-receive-fps">0.0</b> / 显示 <b id="depth_camera-display-fps">0.0</b> FPS</span></div>
 <div class="screen" id="depth_camera-screen"><canvas aria-label="D405 实时画面" id="depth_camera-canvas"></canvas><canvas aria-hidden="true" class="overlay" id="depth_camera-reference"></canvas><canvas aria-hidden="true" class="overlay" id="depth_camera-overlay"></canvas><div class="screen-state" id="depth_camera-state">尚未收到预览</div></div>
@@ -129,11 +147,19 @@
 <div class="trajectory-wrap"><canvas aria-label="机器人二维位姿轨迹" id="trajectory"></canvas></div>
 <p class="mono muted" id="pose-meta">坐标系、轴方向与源时间待回包；未注册到罐体资产坐标。</p>
 </section>
-<section class="panel"><div class="head"><h2>涡流通道均值预览</h2><small>通道均值 · 独立纵向缩放 · 非原始波形</small></div><div aria-label="通道颜色图例" class="chart-legend" id="eddy-legend"></div><canvas aria-label="涡流通道均值趋势，各通道独立缩放" class="chart" id="eddy-chart"></canvas><p class="muted" id="eddy-meta">未收到 channel_mean；单位未知时不标注 mm。</p></section></div>
+<section class="panel"><div class="head"><h2>涡流通道波形</h2><button type="button" id="eddy-live" disabled>回到实时</button></div>
+<div aria-label="高亮通道" class="chart-legend" id="eddy-legend"></div>
+<canvas aria-label="八通道波形，点击通道高亮，向右拖动回看" class="chart" id="eddy-chart" style="height:280px;touch-action:none;cursor:grab"></canvas>
+<label>浏览历史帧 <input id="eddy-seek" type="range" min="0" max="0" value="0" disabled></label>
+<small>点击波形高亮通道，向右拖动回看较早的帧。</small><p class="muted" id="eddy-meta">等待涡流数据</p></section></div>
 </section><section aria-labelledby="title-collection" class="view" id="view-collection"><div class="page-heading"><div><span class="eyebrow">DATA ACQUISITION</span><h2 id="title-collection">采集任务</h2></div><p>任务预检、采集进度与封存校验</p></div>
+<details class="panel" id="mission-status-panel"><summary>区域任务 · 离线/影子状态（默认关闭）</summary>
+<p id="mission-state" role="status">任务功能未启用；原采集流程保持可用。</p>
+<label>查看隔离运行的 status.json<input id="mission-status-file" type="file" accept=".json,application/json"></label>
+<ul id="mission-progress"></ul></details>
 <section class="panel">
 <div class="head"><h2>任务信息与预检</h2><span class="badge warn" id="collection-capability">等待板端能力</span></div>
-<p class="muted">run_id 和目录必须由板端生成；网页不提交 shell 命令或任意文件路径。网页掉线、刷新或关闭不应停止板端采集。</p>
+<p class="muted">run_id 和目录必须由板端生成；网页不提交 shell 命令或任意文件路径。网页掉线、刷新或关闭不停止板端采集。设备断流时标记缺口，恢复后继续同一任务，手动停止后封存。</p>
 <div class="form-grid">
 <label>任务名称<input autocomplete="off" id="task-name" maxlength="80"/></label>
 <label>罐体/样件 ID<input autocomplete="off" id="asset-id" maxlength="80"/></label>
@@ -141,6 +167,10 @@
 <label>采集 profile<select id="profile"><option value="">等待板端提供</option></select></label>
 <label class="wide">操作员备注<textarea id="task-note" maxlength="500"></textarea></label>
 </div>
+<fieldset id="collection-sensor-fieldset" style="margin-top:12px"><legend>传感器采集使能</legend>
+<div class="form-grid" id="collection-sensors"></div>
+<p class="muted" id="collection-selection-help">默认全部选中，仅记录所选传感器。开始后选择固定，停止后可修改；不影响实时预览。</p>
+</fieldset>
 <div class="buttons" style="margin-top:12px"><button class="primary" disabled="" id="preflight">执行预检</button><button class="primary" disabled="" id="start-recording">一键启动采集</button><button class="danger" disabled="" id="stop-recording">一键停止</button><button disabled="" id="query-task">刷新任务状态</button></div>
 <p class="reason" id="collection-disabled-reason">板端未声明任务管理能力。</p>
 </section>
@@ -149,6 +179,8 @@
 <div class="task-stage" id="task-stages"></div><div class="progress"><span id="task-progress"></span></div>
 <div class="metric-line" id="task-metrics" style="margin-top:10px"><span>elapsed <strong>未知</strong></span><span>写入量 <strong>未知</strong></span><span>剩余空间 <strong>未知</strong></span></div>
 <p class="muted" id="task-message">等待任务状态。</p>
+<div class="checks" id="collection-stream-status" aria-label="传感器采集状态"></div>
+<p class="muted" id="collection-gap-status" role="status">尚无数据缺口记录。</p>
 <div class="checks" id="preflight-checks"><div class="check">尚无预检结果</div></div>
 <details style="margin-top:12px"><summary>封存与验收分项</summary><div class="checks" id="finalize-checks"><div class="check">尚无封存结果</div></div></details>
 </section>

@@ -1,0 +1,69 @@
+{
+  "schema_version": "tank_mission_config_v1",
+  "configuration_version": "mission-policy-1.0",
+  "map_version": "synthetic-region-1.0",
+  "enabled": false,
+  "robot": {
+    "geometry_evidence": {
+      "status": "synthetic",
+      "source_ref": "synthetic:robot-envelope"
+    },
+    "body": {
+      "size_m": [
+        0.32,
+        0.4
+      ],
+      "offset_sz_m": [
+        0.0,
+        0.0
+      ]
+    },
+    "probe": {
+      "size_m": [
+        0.12,
+        0.12
+      ],
+      "offset_sz_m": [
+        0.22,
+        0.0
+      ]
+    }
+  },
+  "motion": {
+    "min_turn_radius_m": 0.6,
+    "sample_step_m": 0.05
+  },
+  "transit_speed_mps": 0.1,
+  "scan_speed_mps": 0.02,
+  "probe_action_s": 5.0,
+  "search_limit": 4096,
+  "weights": {
+    "distance_m": 1.0,
+    "time_s": 0.01,
+    "turn_rad": 0.2,
+    "probe_actions": 0.5
+  },
+  "cost_basis": "Synthetic ranking only: distance 1/m, time 0.01/s, heading 0.2/rad, probe 0.5/action; speeds/5s action not measured. No global optimality claim.",
+  "actions": {
+    "forward_scan": {
+      "status": "synthetic",
+      "source_ref": "synthetic:motion-policy"
+    },
+    "arc_forward": {
+      "status": "synthetic",
+      "source_ref": "synthetic:motion-policy"
+    },
+    "reverse_scan": {
+      "status": "unverified",
+      "source_ref": "A:no-acceptance"
+    },
+    "cross_weld": {
+      "status": "unverified",
+      "source_ref": "A:no-acceptance"
+    },
+    "cable_management": {
+      "status": "unverified",
+      "source_ref": "A:no-acceptance"
+    }
+  }
+}

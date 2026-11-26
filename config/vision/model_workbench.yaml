@@ -1,0 +1,6 @@
+# Loaded by the console's system config. Set enabled: false or
+# INSPECTION_MODEL_WORKBENCH=0 to disable. No automatic training or activation.
+enabled: true
+python: .runtime/s100p/d405_prototype_venv/bin/python
+encoder: .runtime/s100p/analysis/d405_retrain_20261109_221437/training/assets/mobilenet_v2.imagenet.safetensors
+encoder_sha256: be3534eab2a7ad16d91fbd299afdf63e12dd2a20062577a1b63d91f9ef6d1510

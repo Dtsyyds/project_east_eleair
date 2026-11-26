@@ -1,0 +1,55 @@
+ros_domain_id: 77
+http_port: 8080
+websocket_port: 9001
+data_root: /media/mcap_data
+minimum_free_bytes: 5368709120
+collection_profile:
+  id: single_weld_metric
+  label: 单焊缝米制验收记录
+required_topics:
+- /aft_mapped_in_map
+- /fast_livo2/tracking_valid
+- /duct_robot/telemetry/chassis
+- /duct_robot/driver/control_authority
+- /weld_tracking/status
+- /d405/camera/color/image_raw
+- /d405/camera/color/camera_info
+record_topics:
+- /aft_mapped_in_map
+- /fast_livo2/tracking_valid
+- /duct_robot/telemetry/chassis
+- /duct_robot/driver/control_authority
+- /weld_tracking/status
+- /d405/camera/color/image_raw
+- /d405/camera/color/camera_info
+- /tf
+- /tf_static
+hardware:
+  start_mindvision: false
+  start_fisheye: false
+  start_d405: false
+  start_mid360: false
+  publish_rough_extrinsics: false
+  start_eddy: false
+  start_sync: false
+emat:
+  saved_waveform: experiments/emat/采集数据.txt
+  serial_port: /dev/emat
+  baudrate: 115200
+  sample_count: 4000
+  read_interval_ms: 10
+  sound_speed_m_s: 3240.0
+  sampling_rate_hz: 40000000.0
+  adc_zero: 127.0
+  start_sample: 200
+  calibrated: false
+metric_capture:
+  enabled: true
+  origin: null
+  benchmark_path: null
+  snapshot_files: []
+record_qos_path: /media/mcap_data/project_east_eleair_refactor/config/collection/metric_qos.yaml
+record_storage_path: /media/mcap_data/project_east_eleair_refactor/config/collection/metric_writer.yaml
+
+# Opt-in bounded cache; old profiles retain their existing 256 MiB cache.
+record_cache_size: 1048576

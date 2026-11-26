@@ -8,15 +8,19 @@ external adapters and must publish the documented topics.
 from datetime import datetime
 import os
 from pathlib import Path
+import shlex
+import sys
 
 import yaml
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    GroupAction,
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    SetLaunchConfiguration,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -26,6 +30,16 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def _as_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _d405_recovery_prefix(context):
+    if not _as_bool(LaunchConfiguration("d405_auto_recovery").perform(context)):
+        return []
+    command = [sys.executable, '-m', 'inspection_runtime.d405_guardian',
+               '--serials', LaunchConfiguration('d405_serial_number').perform(context),
+               '--reset-on-recovery', '--']
+    # GroupAction scopes the prefix to the RealSense include only.
+    return [SetLaunchConfiguration('launch-prefix', shlex.join(command))]
 
 
 def _default_bag_root() -> Path:
@@ -188,6 +202,8 @@ def generate_launch_description():
     record = LaunchConfiguration("record")
 
     return LaunchDescription([
+        DeclareLaunchArgument('d405_auto_recovery', default_value='true',
+                              description='Recover D405 after missing Color/Depth; keep other sensors running.'),
         DeclareLaunchArgument(
             "start_mindvision", default_value="true",
             description="Start the connected MindVision stream (SUS1207GC BGR8 by default)."),
@@ -404,7 +420,9 @@ def generate_launch_description():
                 "device": ParameterValue(LaunchConfiguration("fisheye_device"), value_type=str),
             }],
         ),
-        IncludeLaunchDescription(
+        GroupAction(condition=IfCondition(start_d405), actions=[
+          OpaqueFunction(function=_d405_recovery_prefix),
+          IncludeLaunchDescription(
             PythonLaunchDescriptionSource([
                 get_package_share_directory("realsense2_camera"), "/launch/rs_launch.py"
             ]),
@@ -428,7 +446,8 @@ def generate_launch_description():
                 "config_file": LaunchConfiguration("d405_config_file"),
                 "diagnostics_period": "0.0",
             }.items(),
-        ),
+          ),
+        ]),
         Node(
             package="tf2_ros",
             executable="static_transform_publisher",

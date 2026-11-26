@@ -1,0 +1,70 @@
+/aft_mapped_in_map:
+  history: keep_last
+  depth: 100
+  reliability: reliable
+  durability: volatile
+/fast_livo2/tracking_valid:
+  history: keep_last
+  depth: 100
+  reliability: reliable
+  durability: transient_local
+/duct_robot/telemetry/chassis:
+  history: keep_last
+  depth: 100
+  reliability: best_effort
+  durability: volatile
+/duct_robot/driver/control_authority:
+  history: keep_last
+  depth: 100
+  reliability: best_effort
+  durability: volatile
+/weld_tracking/status:
+  history: keep_last
+  depth: 100
+  reliability: reliable
+  durability: volatile
+/d405/camera/color/image_raw:
+  history: keep_last
+  depth: 100
+  reliability: best_effort
+  durability: volatile
+/d405/camera/color/camera_info:
+  history: keep_last
+  depth: 100
+  reliability: best_effort
+  durability: volatile
+/tf:
+  history: keep_last
+  depth: 100
+  reliability: reliable
+  durability: volatile
+/tf_static:
+  history: keep_last
+  depth: 100
+  reliability: reliable
+  durability: transient_local
+/eddy/data:
+  history: keep_last
+  depth: 10
+  reliability: best_effort
+  durability: volatile
+/d405/camera/depth/image_rect_raw:
+  history: keep_last
+  depth: 10
+  reliability: best_effort
+  durability: volatile
+/d405/camera/depth/camera_info:
+  history: keep_last
+  depth: 10
+  reliability: best_effort
+  durability: volatile
+/d405/camera/extrinsics/depth_to_color:
+  history: keep_last
+  depth: 10
+  reliability: reliable
+  durability: transient_local
+/duct_robot/telemetry/probe:
+  history: keep_last
+  depth: 10
+  reliability: best_effort
+  durability: volatile

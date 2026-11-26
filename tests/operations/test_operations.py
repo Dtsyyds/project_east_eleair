@@ -40,24 +40,26 @@ def request(action, ident="test", **params):
     return {"action": action, "request_id": ident, "client_id": "test-client", "parameters": params}
 
 
-def test_start_checks_real_topic_freshness(controller):
+def test_start_warns_about_missing_sensor_without_blocking(controller, monkeypatch):
     ops, events, live = controller
     live["/eddy/data"] = time.monotonic() - 30
+    calls = []
+    monkeypatch.setattr(ops, "start", lambda params: calls.append(params))
     ops.handle(request("collection.start"))
     result = wait_result(events, "test")
-    assert result["status"] == "failed"
-    assert "/eddy/data" in result["error"]
-    assert ops.recorder is None
+    assert result["status"] == "completed"
+    assert calls == [{}]
+    assert next(c for c in ops.task["preflight_checks"] if c["label"] == "/eddy/data")["status"] == "warning"
 
 
-def test_no_lidar_profile_still_requires_connected_inspection_sensors(controller):
+def test_no_lidar_profile_marks_missing_inspection_sensors(controller):
     ops, events, live = controller
     assert ops.config["hardware"]["start_mid360"] is False
     assert not any(topic.startswith("/livox/") for topic in live)
     ops.preflight()
     live.pop("/d405/camera/depth/image_rect_raw")
-    with pytest.raises(RuntimeError, match="/d405/camera/depth/image_rect_raw"):
-        ops.preflight()
+    ops.preflight()
+    assert next(c for c in ops.task["preflight_checks"] if c["label"] == "/d405/camera/depth/image_rect_raw")["status"] == "warning"
 
 
 def test_emat_rejects_configured_eddy_serial_alias(controller, tmp_path):
@@ -210,6 +212,54 @@ def test_unmounted_storage_stops_active_recording(controller, monkeypatch):
     ops.recorder = None
 
 
+def test_d405_gap_keeps_same_task_and_records_recovery(controller, monkeypatch):
+    ops, events, live = controller
+    ops.recorder = object()
+    monkeypatch.setattr(ops, 'recorder', type('Recorder', (), {'poll': lambda self: None})())
+    ops.task = {'status': 'recording', 'run_id': 'keep-this-run'}
+    stopped = threading.Event()
+    monkeypatch.setattr(ops, 'stop_guarded', stopped.set)
+    try:
+        live['/d405/camera/depth/image_rect_raw'] -= 10
+        ops.camera_recovery_status({'schema': 'd405_recovery_v1', 'state': 'recovering'})
+        recorder = ops.recorder
+        ops.tick()
+        assert ops.task['status'] == 'recording' and ops.recorder is recorder
+        assert ops.task['camera_data_state'] == 'recovering'
+        assert not stopped.is_set() and not ops.failure_reason
+        live['/d405/camera/depth/image_rect_raw'] = time.monotonic()
+        ops.camera_recovery_status({'schema': 'd405_recovery_v1', 'state': 'running'})
+        ops.tick()
+        assert ops.task['run_id'] == 'keep-this-run' and ops.recorder is recorder
+        assert ops.task['camera_data_state'] == 'streaming'
+        assert ops.task['data_continuity'] == 'gaps'
+        assert ops.task['stream_interruptions'][0]['ended_at'] is not None
+    finally:
+        ops.recorder = None
+
+
+@pytest.mark.parametrize('failure', ['no_guardian', 'stale_guardian', 'guardian_stopped', 'other_sensor'])
+def test_missing_guardian_and_other_sensor_never_stop_recording(controller, monkeypatch, failure):
+    ops, events, live = controller
+    ops.recorder = type('Recorder', (), {'poll': lambda self: None})()
+    ops.task = {'status': 'recording'}
+    stopped = threading.Event()
+    monkeypatch.setattr(ops, 'stop_guarded', stopped.set)
+    try:
+        ops.camera_recovery_status({'schema': 'd405_recovery_v1', 'state': 'recovering'})
+        live['/d405/camera/depth/image_rect_raw'] -= 10
+        if failure == 'no_guardian': ops.d405_recovery_received = None
+        if failure == 'stale_guardian': ops.d405_recovery_received -= 10
+        if failure == 'guardian_stopped': ops.d405_recovery['state'] = 'stopped'
+        if failure == 'other_sensor': live['/camera/front/image_raw'] -= 10
+        ops.tick()
+        assert not stopped.is_set() and ops.task['status'] == 'recording'
+        assert ops.task['data_continuity'] == 'gaps'
+        assert ops.task['active_interruptions']
+    finally:
+        ops.recorder = None
+
+
 def test_disappeared_disk_reports_failure_without_crashing_status(controller, monkeypatch):
     ops, events, live = controller
     monkeypatch.setattr(ops, "storage", Operations.storage.__get__(ops))
@@ -244,7 +294,7 @@ def test_disk_io_error_still_reaches_automatic_stop(controller, monkeypatch):
         ops.recorder = None
 
 
-def test_camera_profile_requires_all_six_streams(tmp_path):
+def test_camera_profile_monitors_all_six_streams(tmp_path):
     config = yaml.safe_load((ROOT / "config/communication/cameras.yaml").read_text())
     live = {topic: time.monotonic() for topic in config["required_topics"]}
     config["data_root"] = str(tmp_path)
@@ -258,8 +308,8 @@ def test_camera_profile_requires_all_six_streams(tmp_path):
         ops.preflight()
         for topic in list(live):
             last = live.pop(topic)
-            with pytest.raises(RuntimeError, match=topic):
-                ops.preflight()
+            ops.preflight()
+            assert next(c for c in ops.task["preflight_checks"] if c["label"] == topic)["status"] == "warning"
             live[topic] = last
         with pytest.raises(ValueError, match="未知采集方案"):
             ops.start({"profile": "full_system"})

@@ -7,6 +7,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -19,5 +20,5 @@ def generate_launch_description():
         Node(package="fisheye_camera_driver", executable="fisheye_camera_node",
              namespace=LaunchConfiguration("namespace"), name=LaunchConfiguration("node_name"),
              output="screen", emulate_tty=True,
-             parameters=[LaunchConfiguration("config_file"), {"device": LaunchConfiguration("device")}]),
+             parameters=[LaunchConfiguration("config_file"), {"device": ParameterValue(LaunchConfiguration("device"), value_type=str)}]),
     ])

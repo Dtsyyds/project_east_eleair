@@ -1,0 +1,352 @@
+{
+  "schema": "tank_region_mission_v1",
+  "tank_id": "SYN-T1",
+  "region_id": "SYN-R1",
+  "map_id": "SYN-chart-1",
+  "map_version": 1,
+  "config_version": "synthetic-1",
+  "source": "synthetic_fixture_v1_no_measured_dimensions",
+  "surface": {
+    "coordinates": "s,z",
+    "units": "m",
+    "trust": "synthetic",
+    "origin": "synthetic cut at s=0; z=0 lower edge",
+    "s_axis": "positive circumferential arc length",
+    "z_axis": "positive upward",
+    "geometry_source": "deterministic synthetic cylinder, not S4 XY",
+    "radius_m": 3.1,
+    "cut_s_m": 0,
+    "parameterization": "cylinder_chart_not_tf"
+  },
+  "relationships": {
+    "map_to_tank": "unverified",
+    "imu_to_body": "unverified",
+    "body_to_probe": "unverified"
+  },
+  "boundary": [
+    0,
+    0,
+    12,
+    8
+  ],
+  "zones": [
+    {
+      "box": [
+        0,
+        0,
+        12,
+        8
+      ],
+      "state": "permitted",
+      "source": "synthetic explicit permission"
+    }
+  ],
+  "motion": {
+    "body_radius_m": 0.18,
+    "probe_radius_m": 0.08,
+    "probe_offset_m": 0.2,
+    "turn_radius_m": 0.25,
+    "speed_mps": 0.05,
+    "reverse_scan_confirmed": false
+  },
+  "weights": {
+    "distance": 1,
+    "time": 0.01,
+    "turn": 2,
+    "probe_action": 3,
+    "basis": "synthetic comparison only; manual confirmation delays excluded; no measured cycle-time claim"
+  },
+  "nodes": {
+    "entry": {
+      "pose": [
+        2,
+        1,
+        1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    },
+    "l1_in": {
+      "pose": [
+        2,
+        2,
+        1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    },
+    "l1_out": {
+      "pose": [
+        2,
+        6,
+        1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    },
+    "upper1": {
+      "pose": [
+        4,
+        6,
+        0
+      ],
+      "region_id": "SYN-R1"
+    },
+    "lower2": {
+      "pose": [
+        4,
+        2,
+        -1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    },
+    "l2_in": {
+      "pose": [
+        6,
+        2,
+        1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    },
+    "l2_out": {
+      "pose": [
+        6,
+        6,
+        1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    },
+    "upper2": {
+      "pose": [
+        8,
+        6,
+        0
+      ],
+      "region_id": "SYN-R1"
+    },
+    "ring_in": {
+      "pose": [
+        8,
+        4,
+        0
+      ],
+      "region_id": "SYN-R1"
+    },
+    "ring_out": {
+      "pose": [
+        10,
+        4,
+        0
+      ],
+      "region_id": "SYN-R1"
+    },
+    "exit": {
+      "pose": [
+        10,
+        1,
+        -1.5707963267948966
+      ],
+      "region_id": "SYN-R1"
+    }
+  },
+  "entry": "entry",
+  "exit": "exit",
+  "edges": [
+    {
+      "id": "approach",
+      "from": "entry",
+      "to": "l1_in",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "scan_l1",
+      "from": "l1_in",
+      "to": "l1_out",
+      "kind": "scan",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "weld_scan",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "c12a",
+      "from": "l1_out",
+      "to": "upper1",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "c12b",
+      "from": "upper1",
+      "to": "lower2",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "c12c",
+      "from": "lower2",
+      "to": "l2_in",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "scan_l2",
+      "from": "l2_in",
+      "to": "l2_out",
+      "kind": "scan",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "weld_scan",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "c2ra",
+      "from": "l2_out",
+      "to": "upper2",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "c2rb",
+      "from": "upper2",
+      "to": "ring_in",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "scan_ring",
+      "from": "ring_in",
+      "to": "ring_out",
+      "kind": "scan",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "weld_scan",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    },
+    {
+      "id": "leave",
+      "from": "ring_out",
+      "to": "exit",
+      "kind": "connection",
+      "permission": "permitted",
+      "source": "synthetic_fixture_v1",
+      "region_id": "SYN-R1",
+      "crosses_cut": false,
+      "crosses_weld": false,
+      "mode": "manual_transfer",
+      "manual_reorientation_confirmed": true,
+      "manual_crossing_confirmed": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "L1",
+      "type": "weld",
+      "region_id": "SYN-R1",
+      "plate_id": "P1",
+      "weld_id": "L1",
+      "edge": "scan_l1",
+      "direction": "forward",
+      "allowed_directions": [
+        "forward"
+      ],
+      "interval_m": [
+        0,
+        4
+      ]
+    },
+    {
+      "id": "L2",
+      "type": "weld",
+      "region_id": "SYN-R1",
+      "plate_id": "P2",
+      "weld_id": "L2",
+      "edge": "scan_l2",
+      "direction": "forward",
+      "allowed_directions": [
+        "forward"
+      ],
+      "interval_m": [
+        0,
+        4
+      ]
+    },
+    {
+      "id": "R1",
+      "type": "weld",
+      "region_id": "SYN-R1",
+      "plate_id": "P2",
+      "weld_id": "R1",
+      "edge": "scan_ring",
+      "direction": "forward",
+      "allowed_directions": [
+        "forward"
+      ],
+      "interval_m": [
+        0,
+        2
+      ]
+    }
+  ],
+  "fixed_order": [
+    "L1",
+    "L2",
+    "R1"
+  ],
+  "reserved_task_types": [
+    "thickness_point",
+    "surface_coverage"
+  ]
+}

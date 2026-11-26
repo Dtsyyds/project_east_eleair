@@ -340,3 +340,13 @@ pre { margin: 10px 0 0; padding: 14px; background: var(--canvas); border-radius:
     grid-template-areas: "depth" "lidar" "fisheye" "mindvision";
   }
 }
+
+/* Recording selection is independent of preview/device power. */
+#collection-sensor-fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 12px; min-width: 0; }
+#collection-sensor-fieldset legend { padding: 0 6px; }
+#collection-sensors { gap: 10px; }
+#collection-sensors label { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 5px; background: var(--panel2); color: var(--text); }
+#collection-sensors input[type=checkbox] { width: 16px; height: 16px; }
+
+#eddy-legend button[aria-pressed="true"] { outline: 2px solid currentColor; }
+#eddy-chart:active { cursor: grabbing !important; }

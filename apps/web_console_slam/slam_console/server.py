@@ -18,6 +18,7 @@ VERSION = '20261111-position'
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'),
           '/index.html': ('index.html', 'text/html; charset=utf-8'),
           '/console.js': ('console.js', 'text/javascript; charset=utf-8'),
+          '/mission.js': ('mission.js', 'text/javascript; charset=utf-8'),
           '/theme.css': ('theme.css', 'text/css; charset=utf-8')}
 
 

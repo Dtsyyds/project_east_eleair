@@ -1,0 +1,86 @@
+{
+  "/aft_mapped_in_map": {
+    "type": "nav_msgs/msg/Odometry",
+    "reliability": "reliable",
+    "durability": "volatile",
+    "time_semantics": "LIO last_lio_update_time; IMU reference, map frame"
+  },
+  "/fast_livo2/tracking_valid": {
+    "type": "std_msgs/msg/Bool",
+    "reliability": "reliable",
+    "durability": "transient_local",
+    "time_semantics": "no header; recorder receive time only"
+  },
+  "/duct_robot/telemetry/chassis": {
+    "type": "duct_robot_msgs/msg/ChassisTelemetry",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "header ROS/STM32 clock model only if clock_sync_valid; position_rad rad, velocity_radps rad/s"
+  },
+  "/duct_robot/driver/control_authority": {
+    "type": "duct_robot_msgs/msg/ControlAuthorityState",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "header plus STM32 tick; ownership, not authority request"
+  },
+  "/weld_tracking/status": {
+    "type": "duct_robot_msgs/msg/WeldTrackingStatus",
+    "reliability": "reliable",
+    "durability": "volatile",
+    "time_semantics": "status ROS time; image_stamp original image time; base reference, not measured motion"
+  },
+  "/d405/camera/color/image_raw": {
+    "type": "sensor_msgs/msg/Image",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "camera source header; optical reference"
+  },
+  "/d405/camera/color/camera_info": {
+    "type": "sensor_msgs/msg/CameraInfo",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "camera source header; intrinsics"
+  },
+  "/tf": {
+    "type": "tf2_msgs/msg/TFMessage",
+    "reliability": "reliable",
+    "durability": "volatile",
+    "time_semantics": "per-transform header; frame relationship not calibration acceptance"
+  },
+  "/tf_static": {
+    "type": "tf2_msgs/msg/TFMessage",
+    "reliability": "reliable",
+    "durability": "transient_local",
+    "time_semantics": "static transform stamp may be zero; version from snapshot"
+  },
+  "/eddy/data": {
+    "type": "eddy_driver/msg/EddyFrame",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "Host receive time of complete UART frame; 20 samples x 8 channels in mV plus channel means"
+  },
+  "/d405/camera/depth/image_rect_raw": {
+    "type": "sensor_msgs/msg/Image",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "Camera header; rectified depth optical reference"
+  },
+  "/d405/camera/depth/camera_info": {
+    "type": "sensor_msgs/msg/CameraInfo",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "Depth optical reference, source camera header"
+  },
+  "/d405/camera/extrinsics/depth_to_color": {
+    "type": "realsense2_camera_msgs/msg/Extrinsics",
+    "reliability": "reliable",
+    "durability": "transient_local",
+    "time_semantics": "Factory stream-to-stream transform, no source time; not probe calibration"
+  },
+  "/duct_robot/telemetry/probe": {
+    "type": "duct_robot_msgs/msg/ProbeTelemetry",
+    "reliability": "best_effort",
+    "durability": "volatile",
+    "time_semantics": "Host ROS receipt, applied PWM and ownership; no mechanical position"
+  }
+}

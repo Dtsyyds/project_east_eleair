@@ -6,12 +6,19 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+from check_realsense_sdk import inspect_sdk
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output',type=Path)
 args=p.parse_args()
 modules=['tank_vision','tank_vision_ros','inspection_tools','inspection_rerun','rosbag2_py','eddy_driver.msg','inspection_interfaces.msg']
 checks={}
+sdk_check = inspect_sdk()
+checks['realsense_sdk'] = {
+    'available': sdk_check['passed'],
+    **sdk_check,
+    'recovery_command': 'bash deploy/restore_realsense_sdk.sh',
+}
 for name in modules:
     try:
         spec=importlib.util.find_spec(name)

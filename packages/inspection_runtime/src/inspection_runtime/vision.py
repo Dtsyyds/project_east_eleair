@@ -36,6 +36,8 @@ def runtime_command(config, capture_only=False):
     else:
         command = ['ros2', 'run', 'd405_seam_ros', 'd405_seam_node']
     cfg = Path(config_path(vision.get('algorithm_config', 'd405/experimental.yaml')))
+    from .model_workbench import selected_config
+    cfg = selected_config(config, cfg)
     algorithm = yaml.safe_load(cfg.read_text())
     if algorithm.get('algorithm') == 'round1_a':
         checkpoint = project_root() / algorithm['checkpoint']

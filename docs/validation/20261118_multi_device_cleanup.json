@@ -1,0 +1,37 @@
+{
+  "created_at": "2026-11-18T10:55:10.183012+08:00",
+  "task_id": "WS-20261118_100940-aa000c49",
+  "status": "completed",
+  "archive": "/media/mcap_data/project_east_eleair_refactor/docs/validation/20261118_multi_device_web_evidence.zip",
+  "raw_data_retained": false,
+  "targets": [
+    {
+      "path": "/media/mcap_data/runs/WS-20261118_100940-aa000c49",
+      "files": 15,
+      "logical_bytes": 122171292858,
+      "allocated_bytes": 122171375616
+    },
+    {
+      "path": "/media/mcap_data/project_east_eleair_refactor/.runtime/s100p/validation/20261118_multi_device_web",
+      "files": 261,
+      "logical_bytes": 112170587,
+      "allocated_bytes": 112754688
+    },
+    {
+      "path": "/media/mcap_data/project_east_eleair_refactor/.runtime/s100p/validation/20261118_d405_delivery/browser_tmp",
+      "files": 115,
+      "logical_bytes": 50441656,
+      "allocated_bytes": 50688000
+    },
+    {
+      "path": "/media/mcap_data/project_east_eleair_refactor/.runtime/s100p/validation/20261118_d405_delivery/document_build",
+      "files": 45,
+      "logical_bytes": 1745962,
+      "allocated_bytes": 1884160
+    }
+  ],
+  "free_bytes_before": 543024451584,
+  "free_bytes_after": 665361829888,
+  "completed_at": "2026-11-18T10:55:43.526402+08:00",
+  "removed_allocated_bytes": 122336702464
+}

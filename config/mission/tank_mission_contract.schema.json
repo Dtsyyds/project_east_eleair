@@ -1,0 +1,788 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TANK-MISSION-B v1 interchange",
+  "description": "Structural schema. mission.validate_contract, check_path and progress are normative semantic validators. Unsupported task types are preserved but blocked. No controller API.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/map"
+    },
+    {
+      "$ref": "#/$defs/config"
+    },
+    {
+      "$ref": "#/$defs/progress"
+    }
+  ],
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": [
+        "status",
+        "source_ref"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "synthetic",
+            "verified",
+            "unverified"
+          ]
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "primitive": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "start",
+            "end"
+          ],
+          "properties": {
+            "kind": {
+              "const": "line"
+            },
+            "start": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "end": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "center",
+            "radius_m",
+            "start_angle_rad",
+            "sweep_rad"
+          ],
+          "properties": {
+            "kind": {
+              "const": "arc"
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "radius_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "start_angle_rad": {
+              "type": "number"
+            },
+            "sweep_rad": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "region_id",
+        "pose_sz_yaw"
+      ],
+      "properties": {
+        "region_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pose_sz_yaw": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      }
+    },
+    "zone": {
+      "type": "object",
+      "required": [
+        "zone_id",
+        "state",
+        "bounds_sz_m",
+        "source_ref"
+      ],
+      "properties": {
+        "zone_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "traversable",
+            "forbidden",
+            "unknown"
+          ]
+        },
+        "bounds_sz_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "region": {
+      "type": "object",
+      "required": [
+        "region_id",
+        "bounds_sz_m",
+        "entry_node",
+        "exit_nodes",
+        "zones"
+      ],
+      "properties": {
+        "region_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bounds_sz_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "entry_node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exit_nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/zone"
+          }
+        }
+      }
+    },
+    "connection": {
+      "type": "object",
+      "required": [
+        "edge_id",
+        "from",
+        "to",
+        "path",
+        "permitted",
+        "corridor_ids",
+        "source_ref"
+      ],
+      "properties": {
+        "edge_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/primitive"
+          }
+        },
+        "permitted": {
+          "type": "boolean"
+        },
+        "corridor_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "crosses_cut": {
+          "type": "boolean"
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "weld_id",
+        "plate_id",
+        "region_id",
+        "type",
+        "source_ref"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "weld_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plate_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "region_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "longitudinal",
+            "circumferential"
+          ]
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/primitive"
+          }
+        },
+        "length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "scan_interval_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "allowed_directions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "forward",
+              "reverse"
+            ]
+          }
+        }
+      }
+    },
+    "footprint": {
+      "type": "object",
+      "required": [
+        "size_m",
+        "offset_sz_m"
+      ],
+      "properties": {
+        "size_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "offset_sz_m": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "map": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "map_version",
+        "tank_id",
+        "coordinate_system",
+        "origin",
+        "source_ref",
+        "asset",
+        "geometry_evidence",
+        "relationships",
+        "cut",
+        "regions",
+        "nodes",
+        "connections",
+        "tasks"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "tank_region_map_v1"
+        },
+        "map_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tank_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coordinate_system": {
+          "const": "surface_s_z"
+        },
+        "origin": {
+          "enum": [
+            "synthetic_fixture",
+            "real_recording"
+          ]
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "asset": {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "asset_id",
+            "frame_id",
+            "origin",
+            "session_id",
+            "parameter_source",
+            "configuration_version",
+            "unit",
+            "radius_m",
+            "height_range_m",
+            "origin_m",
+            "axis",
+            "circumferential_reference",
+            "positive_direction",
+            "angle_zero_rad",
+            "surface_tolerance_m"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": "inspection_cylinder_v1"
+            },
+            "unit": {
+              "const": "m"
+            },
+            "radius_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "height_range_m": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "origin_m": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "axis": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "circumferential_reference": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "positive_direction": {
+              "enum": [
+                -1,
+                1
+              ]
+            }
+          }
+        },
+        "geometry_evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "relationships": {
+          "type": "object",
+          "required": [
+            "map_to_tank",
+            "imu_to_body",
+            "body_to_probe"
+          ],
+          "properties": {
+            "map_to_tank": {
+              "$ref": "#/$defs/evidence"
+            },
+            "imu_to_body": {
+              "$ref": "#/$defs/evidence"
+            },
+            "body_to_probe": {
+              "$ref": "#/$defs/evidence"
+            }
+          }
+        },
+        "cut": {
+          "type": "object",
+          "required": [
+            "geometric_adjacency",
+            "automatic_crossing",
+            "portals"
+          ],
+          "properties": {
+            "geometric_adjacency": {
+              "const": [
+                0,
+                "circumference"
+              ]
+            },
+            "automatic_crossing": {
+              "const": false
+            },
+            "portals": {
+              "type": "array"
+            }
+          }
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/region"
+          }
+        },
+        "nodes": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 200,
+          "additionalProperties": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "connections": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/connection"
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/task"
+          }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "configuration_version",
+        "map_version",
+        "enabled",
+        "robot",
+        "motion",
+        "transit_speed_mps",
+        "scan_speed_mps",
+        "probe_action_s",
+        "weights",
+        "cost_basis",
+        "search_limit",
+        "actions"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "tank_mission_config_v1"
+        },
+        "configuration_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "map_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "robot": {
+          "type": "object",
+          "required": [
+            "geometry_evidence",
+            "body",
+            "probe"
+          ],
+          "properties": {
+            "geometry_evidence": {
+              "$ref": "#/$defs/evidence"
+            },
+            "body": {
+              "$ref": "#/$defs/footprint"
+            },
+            "probe": {
+              "$ref": "#/$defs/footprint"
+            }
+          }
+        },
+        "motion": {
+          "type": "object",
+          "required": [
+            "min_turn_radius_m",
+            "sample_step_m"
+          ],
+          "properties": {
+            "min_turn_radius_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "sample_step_m": {
+              "type": "number",
+              "minimum": 0.005,
+              "maximum": 0.1
+            }
+          }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "weights": {
+          "type": "object",
+          "required": [
+            "distance_m",
+            "time_s",
+            "turn_rad",
+            "probe_actions"
+          ],
+          "properties": {
+            "distance_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "time_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "turn_rad": {
+              "type": "number",
+              "minimum": 0
+            },
+            "probe_actions": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "cost_basis": {
+          "type": "string",
+          "minLength": 1
+        },
+        "search_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "transit_speed_mps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "scan_speed_mps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "probe_action_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "event_id",
+            "kind"
+          ],
+          "properties": {
+            "event_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "pause",
+                "resume"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "event_id",
+            "kind",
+            "task_id",
+            "interval_m",
+            "reason"
+          ],
+          "properties": {
+            "event_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "valid_scan",
+                "rescan_required"
+              ]
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "interval_m": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "quality": {
+              "type": "object"
+            },
+            "record_refs": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "progress": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "mission_id",
+        "map_sha256",
+        "config_sha256",
+        "origin",
+        "events"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "tank_mission_progress_v1"
+        },
+        "mission_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "map_sha256": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config_sha256": {
+          "type": "string",
+          "minLength": 1
+        },
+        "origin": {
+          "enum": [
+            "synthetic_fixture",
+            "real_recording"
+          ]
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        }
+      }
+    }
+  }
+}

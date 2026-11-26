@@ -37,11 +37,11 @@
         "logs/mid360_topics.record.txt"
       ],
       "project_paths": [
-        "ros2_ws/src/functions/localization/FAST-LIVO2/CMakeLists.txt",
-        "ros2_ws/src/functions/localization/FAST-LIVO2/package.xml",
-        "ros2_ws/src/functions/localization/FAST-LIVO2/README.md",
-        "ros2_ws/src/functions/localization/FAST-LIVO2/config",
-        "ros2_ws/src/functions/localization/FAST-LIVO2/launch",
+        "ros2_ws/src/functions/relocalization/FAST-LIVO2/CMakeLists.txt",
+        "ros2_ws/src/functions/relocalization/FAST-LIVO2/package.xml",
+        "ros2_ws/src/functions/relocalization/FAST-LIVO2/README.md",
+        "ros2_ws/src/functions/relocalization/FAST-LIVO2/config",
+        "ros2_ws/src/functions/relocalization/FAST-LIVO2/launch",
         "ros2_ws/src/drivers/livox_ros_driver2/msg",
         "ros2_ws/src/drivers/livox_ros_driver2/package.xml"
       ],

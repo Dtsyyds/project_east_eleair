@@ -5,6 +5,24 @@ import pytest
 
 from mindvision_camera_driver.node import MindVisionCameraNode
 from mindvision_camera_driver.qos_settings import validate_qos
+from builtin_interfaces.msg import Time
+from diagnostic_msgs.msg import DiagnosticStatus
+from rclpy.serialization import serialize_message
+
+
+@pytest.mark.parametrize('level', [DiagnosticStatus.WARN, DiagnosticStatus.ERROR, 1, 2])
+def test_error_diagnostics_serializes_generated_byte_level(level):
+    published = []
+    node = SimpleNamespace(
+        _diagnostics_pub=SimpleNamespace(publish=published.append),
+        _device=None, _timeout_count=1, _capture_error_count=0,
+        _sequence=900, _sdk_library='test-sdk',
+        get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: Time())),
+    )
+    MindVisionCameraNode._publish_error_diagnostics(node, 'frame_timeout', level)
+    assert len(published) == 1
+    assert published[0].status[0].message == 'frame_timeout'
+    assert serialize_message(published[0])
 
 
 def test_qos_is_bounded_and_best_effort_by_profile():

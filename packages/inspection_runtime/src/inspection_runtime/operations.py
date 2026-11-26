@@ -22,6 +22,9 @@ import yaml
 from inspection_runtime.replay import ReplayController, ACTIVE as REPLAY_ACTIVE
 from inspection_runtime.vision import VisionController, ACTIONS as VISION_ACTIONS, ACTIVE as VISION_ACTIVE
 
+from inspection_runtime.model_workbench import ModelWorkbench, ACTIONS as MODEL_ACTIONS
+
+from inspection_runtime.collection import select_topics, sensor_catalog, sensor_for_topic
 from inspection_runtime.paths import project_root, config_path
 ROOT = project_root()
 MCAP_MAGIC = b"\x89MCAP0\r\n"
@@ -49,17 +52,26 @@ def save_json(path, value):
 class Operations:
     ACTIONS = ("collection.preflight", "collection.start", "collection.stop", "collection.status", "emat.measure", "history.list",
                "replay.start", "replay.pause", "replay.resume", "replay.stop", "replay.status",
-               "camera.settings.get", "camera.settings.apply", "camera.settings.save") + VISION_ACTIONS
+               "camera.settings.get", "camera.settings.apply", "camera.settings.save") + VISION_ACTIONS + MODEL_ACTIONS
 
-    def __init__(self, config, emit, live_topics, publish_ultrasound=None, camera_operation=None, vision_service=None):
+    def __init__(self, config, emit, live_topics, publish_ultrasound=None, camera_operation=None, vision_service=None,
+                 mission_executor=None):
         self.config, self.emit, self.live_topics = config, emit, live_topics
         self.publish_ultrasound = publish_ultrasound
         self.camera_operation = camera_operation
         self.camera_busy = False
         self.camera_uncertain = False
         self.camera_settings = {'status': 'idle'}
+        self.model_busy = False
+        self.models = ModelWorkbench(config) if config.get("model_workbench", {}).get("enabled", False) else None
         self.vision_busy = False
         self.vision = VisionController(config, self.storage, live_topics, vision_service) if vision_service else None
+        # Only an explicitly composed offline runner can supply this owner.
+        # Production OperationsNode does not construct an execution adapter.
+        self.missions = mission_executor if config.get('mission_execution', {}).get('enabled') is True else None
+        if self.missions is not None:
+            from inspection_runtime.mission_execution import ACTIONS as MISSION_ACTIONS
+            self.ACTIONS = self.ACTIONS + MISSION_ACTIONS
         self.lock = threading.RLock()
         self.collection_lock = threading.Lock()
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
@@ -76,7 +88,11 @@ class Operations:
         self.measure_cancel = threading.Event()
         self.closed = False
         self.failure_reason = ""
+        self.d405_recovery = {}
+        self.d405_recovery_received = None
+        self.stream_gaps = {}
         self.collection_profile = dict(config.get("collection_profile", {"id": "full_system", "label": "整机采集"}))
+        self._default_record_topics = None
         self.replay_start_pending = False
         self.replay = ReplayController(config, self.packet)
         from emat_core import emat_serial_once
@@ -86,6 +102,95 @@ class Operations:
 
     def packet(self, kind, payload):
         self.emit({"header": {"robot_id": "tank_inspection_robot", "msg_type": kind}, "payload": payload})
+
+    def camera_recovery_status(self, value):
+        if (not isinstance(value, dict) or value.get('schema') != 'd405_recovery_v1'
+                or value.get('state') not in ('starting', 'verifying', 'running', 'recovering',
+                                              'backoff', 'owner_busy', 'stopping', 'stopped')):
+            return
+        with self.lock:
+            self.d405_recovery = copy.deepcopy(value)
+            self.d405_recovery_received = time.monotonic()
+
+    def configured_record_topics(self):
+        if 'record_topics' in self.config:
+            return self.config['record_topics']
+        if self._default_record_topics is None:
+            share = ROOT / "ros2_ws/src/bringup/inspection_bringup/config"
+            topics = yaml.safe_load((share / "record_topics.yaml").read_text())
+            self._default_record_topics = topics['topics'] + ['/inspection/emat/result']
+        return list(self._default_record_topics)
+
+    def collection_selection(self, parameters):
+        profile = parameters.get("profile")
+        if profile not in (None, "", self.collection_profile["id"]):
+            raise ValueError("未知采集方案")
+        selected, recorded, required = select_topics(self.configured_record_topics(), self.config["required_topics"], parameters)
+        # Every configured raw camera stream is continuous, including D405 IR.
+        # Calibration, diagnostics and triggered EMAT results are not periodic.
+        for topic in recorded:
+            if topic.endswith(('/image_raw', '/image_rect_raw')) and topic not in required:
+                required.append(topic)
+        return selected, recorded, required
+
+    def _gap_event(self, event, gap):
+        if self.run_dir:
+            with (self.run_dir / 'stream_interruptions.jsonl').open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps(dict(gap, event=event), ensure_ascii=False, allow_nan=False) + '\n')
+
+    def _track_streams(self, now, live, stopping=False):
+        """Mark observed silence per topic; device/guardian absence never stops a run.
+
+        Missing frame counts cannot be inferred from receipt timestamps. Keep full
+        transitions on disk and only the latest 100 intervals in status packets.
+        """
+        required = self.task.get('required_topics', self.config['required_topics'])
+        missing = [t for t in required if now-live.get(t, -math.inf) >= DATA_TIMEOUT_SECONDS]
+        wall = time.strftime('%Y-%m-%dT%H:%M:%S%z')
+        changed = False
+        for topic in required:
+            gap = self.stream_gaps.get(topic)
+            if topic in missing and gap is None:
+                sequence = self.task.get('interruption_count', 0) + 1
+                since = max(self.started if self.started is not None else now,
+                            live.get(topic, self.started if self.started is not None else now))
+                gap = {'id': sequence, 'device': sensor_for_topic(topic), 'topics': [topic],
+                       'started_at': time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(time.time()-(now-since))),
+                       'detected_at': wall, 'ended_at': None, 'duration_seconds': max(0., now-since),
+                       'recovered': False, 'missing_frames': None, 'evidence': 'no_recent_valid_message',
+                       'detection_timeout_seconds': DATA_TIMEOUT_SECONDS}
+                self.stream_gaps[topic] = (gap, since)
+                history = self.task.setdefault('stream_interruptions', [])
+                history.append(gap)
+                del history[:-100]
+                self.task['interruption_count'] = sequence
+                self.task['data_continuity'] = 'gaps'
+                self._gap_event('missing', gap)
+                changed = True
+            elif topic not in missing and gap is not None:
+                interval, since = self.stream_gaps.pop(topic)
+                interval.update(ended_at=wall, duration_seconds=max(0., now-since), recovered=True)
+                self._gap_event('recovered', interval)
+                changed = True
+        for interval, since in self.stream_gaps.values():
+            interval.update(duration_seconds=max(0., now-since), observed_until=wall)
+            if stopping:
+                self._gap_event('stopped_while_missing', interval)
+        self.task['missing_topics'] = missing
+        self.task['active_interruptions'] = [dict(gap) for gap, _ in self.stream_gaps.values()]
+        self.task['camera_data_state'] = 'recovering' if any(t.startswith('/d405/') for t in missing) else 'streaming'
+        if missing:
+            self.task['message'] = '持续采集中，等待设备恢复；数据缺口已标记：' + '、'.join(missing)
+        elif self.task.get('data_continuity') == 'gaps':
+            self.task['message'] = '设备数据已恢复，继续当前采集任务；本次数据含中断记录。'
+        selected = self.task.get('sensors', [])
+        self.task['sensor_status'] = [dict(s, status=(
+            'missing' if any(t in missing for t in s['topics']) else
+            'streaming' if any(t in required for t in s['topics']) else 'on_demand'))
+            for s in sensor_catalog(self.task.get('record_topics', [])) if s['id'] in selected]
+        if changed or stopping:
+            self.persist()
+        return missing
 
     def storage(self):
         root = Path(self.config["data_root"])
@@ -119,11 +224,17 @@ class Operations:
             return {"capabilities": {"protocol_version": 3, "robot_id": "tank_inspection_robot", "mode": "hardware",
                     "operations": {name: {"supported": True, "timeout_ms": 120000} for name in self.ACTIONS
                                    if (not name.startswith('camera.') or self.camera_operation is not None)
-                                   and (not name.startswith('vision.') or self.vision is not None)},
-                    "collection": {"profiles": [dict(self.collection_profile)]}},
+                                   and (not name.startswith('vision.') or self.vision is not None)
+                                   and (name != 'emat.measure' or self.config.get('emat', {}).get('enabled', True))
+                                   and (not name.startswith('model.') or self.models is not None)},
+                    "collection": {"profiles": [dict(self.collection_profile)],
+                                   "sensors": sensor_catalog(self.configured_record_topics()),
+                                   "sensor_selection": True, "continue_on_sensor_loss": True}},
                     "vision": dict(self.vision.snapshot() if self.vision else {"status": "unavailable"}, busy=self.vision_busy, revision=self.revision, service_id=self.service_id),
+                    "models": dict(self.models.snapshot() if self.models else {"enabled": False}, busy=self.model_busy),
                     "task": task, "storage": self.storage(), "measurement": measurement, "replay": replay,
-                    "camera_settings": dict(copy.deepcopy(self.camera_settings), revision=self.revision, service_id=self.service_id)}
+                    "camera_settings": dict(copy.deepcopy(self.camera_settings), revision=self.revision, service_id=self.service_id),
+                    **({'mission': self.missions.snapshot()} if self.missions is not None else {})}
 
     def response(self, request, status, **extra):
         result = {"request_id": request["request_id"], "client_id": request.get("client_id", ""),
@@ -131,6 +242,9 @@ class Operations:
         with self.lock:
             key = (request.get("client_id", ""), request["request_id"])
             self.requests[key] = result
+            # Original PNG replies are bounded separately from small command acknowledgements.
+            images = [k for k,v in self.requests.items() if v.get('model_result', {}).get('image_chunk')]
+            for old in images[:-4]: self.requests.pop(old, None)
             while len(self.requests) > 128:
                 self.requests.popitem(last=False)
         self.packet("response", result)
@@ -149,6 +263,17 @@ class Operations:
             self.response(request, "failed", error="参数格式错误")
             return
         with self.lock:
+            if action.startswith('mission.'):
+                if self.closed or self.missions is None:
+                    self.response(request, 'failed', error='离线任务执行器未启用'); return
+                try:
+                    result = self.missions.handle(request)
+                    if len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode()) > 800000:
+                        raise ValueError('任务状态超过通信预算，请查看隔离运行的 execution.json')
+                    self.response(request, 'completed', mission=result)
+                except (ValueError, KeyError, TypeError, OSError) as error:
+                    self.response(request, 'failed', error=str(error))
+                return
             previous = self.requests.get((client, ident))
             if previous:
                 self.packet("response", previous)
@@ -156,6 +281,20 @@ class Operations:
             if self.closed or action not in self.ACTIONS:
                 self.response(request, "failed", error="不支持该操作")
                 return
+            if action.startswith('model.'):
+                if self.models is None or self.model_busy:
+                    self.response(request, 'failed', error='模型工作台未启用或正在处理操作'); return
+                if action in ('model.train', 'model.activate', 'model.rollback') and (
+                        self.vision_busy or (self.vision and self.vision.snapshot()['status'] in VISION_ACTIVE)
+                        or self.replay_start_pending or self.replay.snapshot()['status'] in REPLAY_ACTIVE
+                        or self.recorder is not None or self.task['status'] in ('preflighting', 'starting', 'recording', 'stopping', 'finalizing')):
+                    self.response(request, 'failed', error='请先停止视觉、采集和回放'); return
+                self.model_busy = True
+                self.response(request, 'accepted')
+                self.pool.submit(self.work, request); return
+            if action in ('vision.start', 'vision.capture_start', 'collection.start', 'collection.preflight', 'replay.start') and self.models and (
+                    self.model_busy or self.models.snapshot()['running']):
+                self.response(request, 'failed', error='请先等待模型操作完成或停止训练'); return
             if action.startswith('vision.'):
                 if self.vision is None:
                     self.response(request, 'failed', error='视觉巡迹服务未配置'); return
@@ -221,6 +360,9 @@ class Operations:
                 self.pool.submit(self.work, request)
                 return
             if action == "emat.measure":
+                if not self.config.get("emat", {}).get("enabled", True):
+                    self.response(request, "failed", error="电磁超声未配置")
+                    return
                 if parameters.get("source", "live") not in ("live", "saved"):
                     self.response(request, "failed", error="未知测厚数据来源")
                     return
@@ -265,6 +407,12 @@ class Operations:
     def work(self, request):
         action = request["action"]
         try:
+            if action.startswith('model.'):
+                if action in ('model.activate', 'model.rollback', 'model.train'):
+                    if self.vision is None or self.vision.service_call('probe').get('available'):
+                        raise RuntimeError('无法确认视觉节点已停止，拒绝模型操作')
+                result = self.models.execute(action, request.get('parameters', {}))
+                self.response(request, 'completed', model_result=result, **self.snapshot()); return
             if action.startswith('vision.'):
                 if action == 'vision.start': self.vision.start()
                 elif action == 'vision.capture_start': self.vision.start(capture_only=True)
@@ -297,16 +445,19 @@ class Operations:
                     if action == "collection.stop":
                         self.stop()
                     else:
-                        self.preflight()
+                        self.preflight(request.get("parameters", {}))
                         if self.collection_cancel.is_set():
                             raise RuntimeError("采集启动已取消")
                         if action == "collection.start":
                             self.start(request.get("parameters", {}))
                         else:
                             with self.lock:
-                                self.task.update(status="ready", message="预检通过，可一键启动采集。")
+                                warnings = any(c['status'] == 'warning' for c in self.task['preflight_checks'])
+                                self.task.update(status="ready", message="预检完成，可启动采集；缺失设备将等待恢复并标记缺口。" if warnings else "预检通过，可一键启动采集。")
             self.response(request, "completed", **self.snapshot())
         except Exception as error:
+            if action.startswith('model.'):
+                self.response(request, 'failed', error=str(error), **self.snapshot()); return
             if action.startswith('vision.'):
                 self.response(request, 'failed', error=str(error), **self.snapshot()); return
             if action.startswith('camera.settings.'):
@@ -330,6 +481,8 @@ class Operations:
                     self.persist()
             self.response(request, "failed", error=str(error), **self.snapshot())
         finally:
+            if action.startswith('model.'):
+                with self.lock: self.model_busy = False
             if action.startswith('vision.'):
                 with self.lock: self.vision_busy = False
             if action.startswith('camera.settings.'):
@@ -339,51 +492,50 @@ class Operations:
                 with self.lock:
                     self.replay_start_pending = False
 
-    def preflight(self):
+    def preflight(self, parameters=None):
+        selected, recorded, required = self.collection_selection(parameters or {})
         storage = self.storage()
         now = time.monotonic()
         live = self.live_topics()
         checks = [{"label": "采集盘", "status": "passed" if storage["mounted"] else "failed"},
                   {"label": "剩余空间", "status": "passed" if storage["free_bytes"] >= self.config["minimum_free_bytes"] else "failed"}]
-        checks += [{"label": topic, "status": "passed" if now - live.get(topic, -math.inf) < DATA_TIMEOUT_SECONDS else "failed"}
-                   for topic in self.config["required_topics"]]
+        checks += [{"label": topic, "status": "passed" if now - live.get(topic, -math.inf) < DATA_TIMEOUT_SECONDS else "warning",
+                    "message": "数据正常" if now-live.get(topic, -math.inf) < DATA_TIMEOUT_SECONDS else "暂无数据，启动后等待恢复并标记缺口"}
+                   for topic in required]
         with self.lock:
-            self.task["preflight_checks"] = checks
+            self.task.update(preflight_checks=checks, sensors=selected, record_topics=recorded, required_topics=required)
         missing = [item["label"] for item in checks if item["status"] == "failed"]
         if missing:
             raise RuntimeError("采集预检失败：" + "、".join(missing))
 
     def start(self, parameters):
-        profile = parameters.get("profile")
-        if profile not in (None, "", self.collection_profile["id"]):
-            raise ValueError("未知采集方案")
+        selected, record_topics, required = self.collection_selection(parameters)
         share = ROOT / "ros2_ws/src/bringup/inspection_bringup/config"
         topics = yaml.safe_load((share / "record_topics.yaml").read_text())
-        # Only local configuration selects topics. Browser parameters cannot
-        # expand the recording scope. Old configurations keep their exact list.
-        record_topics = self.config.get("record_topics", topics["topics"] + ["/inspection/emat/result"])
-        if (not isinstance(record_topics, list) or not record_topics
-                or any(not isinstance(topic, str) or not re.fullmatch(r"/[A-Za-z_][A-Za-z0-9_/]*", topic)
-                       for topic in record_topics)
-                or len(set(record_topics)) != len(record_topics)
-                or not set(self.config["required_topics"]).issubset(record_topics)):
-            raise ValueError("录制话题配置无效，必须明确列出全部必需话题且不能重复或使用通配符")
-        camera_settings = self.camera_operation('camera.settings.get', {}) if self.camera_operation else None
-        if camera_settings and camera_settings.get('fault'):
-            raise RuntimeError(camera_settings['fault'])
+        camera_settings = None
+        if self.camera_operation and 'mindvision' in selected:
+            try:
+                camera_settings = self.camera_operation('camera.settings.get', {})
+            except Exception as error:
+                camera_settings = {'status': 'unavailable', 'error': str(error)}
         run_id = "WS-" + time.strftime("%Y%m%d_%H%M%S") + "-" + uuid.uuid4().hex[:8]
         directory = Path(self.config["data_root"]) / "runs" / run_id
         directory.mkdir(parents=True)
         cmd = ["ros2", "bag", "record", "--storage", "mcap", "--output", str(directory / "bag"),
                "--max-bag-size", str(topics["production"]["max_bag_size"]), "--max-bag-duration", "900",
-               "--max-cache-size", "268435456", "--storage-config-file", str(share / "mcap_writer_options.yaml"),
-               "--qos-profile-overrides-path", str(share / "qos_overrides.yaml"), *record_topics]
+               "--max-cache-size", str(self.config.get("record_cache_size", 268435456)), "--storage-config-file", str(self.config.get("record_storage_path", share / "mcap_writer_options.yaml")),
+               "--qos-profile-overrides-path", str(self.config.get("record_qos_path", share / "qos_overrides.yaml")), *record_topics]
+        if self.config.get('metric_capture', {}).get('enabled') is True:
+            from .data.metric_capture import snapshot_capture
+            snapshot_capture(directory, self.config)
         with self.lock:
             self.run_dir = directory
             self.started = None
+            self.stream_gaps = {}
             self.task.update(status="starting", run_id=run_id, run_directory=str(directory),
+                             stream_interruptions=[], active_interruptions=[], interruption_count=0, sensors=selected, data_continuity='continuous', camera_data_state='starting',
                              collection_profile=dict(self.collection_profile),
-                             required_topics=list(self.config["required_topics"]),
+                             required_topics=list(required),
                              record_topics=list(record_topics),
                              hardware=copy.deepcopy(self.config.get("hardware", {})),
                              camera_settings=camera_settings,
@@ -430,13 +582,16 @@ class Operations:
             # Check before shutting down the writer. A stream may have written
             # only one frame and then stopped before the periodic guard ran.
             now, live = time.monotonic(), self.live_topics()
-            stale = [topic for topic in self.config["required_topics"]
-                     if now - live.get(topic, -math.inf) >= DATA_TIMEOUT_SECONDS]
-            if stale and not self.failure_reason:
-                self.failure_reason = "停止时设备数据已中断：" + "、".join(stale)
+            required = self.task.get('required_topics', self.config['required_topics'])
+            try:
+                stale = self._track_streams(now, live, stopping=True)
+            except OSError as error:
+                # A failed journal write must not prevent closing the recorder.
+                self.failure_reason = self.failure_reason or "采集记录无法写入：" + str(error)
+                stale = [t for t in required if now-live.get(t, -math.inf) >= DATA_TIMEOUT_SECONDS]
             self.task["stream_checks_at_stop"] = [
                 {"label": topic, "status": "failed" if topic in stale else "passed"}
-                for topic in self.config["required_topics"]]
+                for topic in required]
             self.task.update(status="stopping", message="正在正常关闭 MCAP 写入…")
         forced = False
         if process.poll() is None:
@@ -465,18 +620,19 @@ class Operations:
             counts = {item["topic_metadata"]["name"]: item["message_count"] for item in metadata["topics_with_message_count"]}
             files = metadata.get("relative_file_paths", [])
             files_ok = bool(files) and all(mcap_closed(self.run_dir / "bag" / p) for p in files)
-        missing = [topic for topic in self.config["required_topics"] if counts.get(topic, 0) <= 0]
-        complete = files_ok and not missing and not forced and process.returncode == 0 and not self.failure_reason
+        missing = [topic for topic in required if counts.get(topic, 0) <= 0]
+        complete = files_ok and not missing and not forced and process.returncode == 0 and not self.failure_reason and self.task.get("data_continuity") != "gaps"
         with self.lock:
             self.task.update(status="complete" if complete else "incomplete", complete=complete,
                              topic_counts=counts, writer_closed=not forced, mcap_valid=files_ok,
                              mcap_validation="file_footer_and_topic_metadata",
                              mcap_status="closed" if files_ok else "invalid", video_status="recorded_in_mcap",
                              message="采集已停止，文件已保存：" + str(self.run_dir) if complete else
-                             "采集已停止，数据未完整：" + (self.failure_reason or "、".join(missing) or "MCAP 未正常关闭"),
+                             "采集已停止，数据未完整：" + (self.failure_reason or "、".join(missing) or
+                             ("已保存，数据含中断记录：" + "、".join(stale) if self.task.get("data_continuity") == "gaps" else "MCAP 未正常关闭")),
                              finalize_checks=[{"label": "writer 关闭", "status": "passed" if not forced and process.returncode == 0 else "failed"},
                                               {"label": "MCAP 文件", "status": "passed" if files_ok else "failed"}] +
-                                             [{"label": t, "status": "passed" if counts.get(t, 0) > 0 else "failed"} for t in self.config["required_topics"]])
+                                             [{"label": t, "status": "passed" if counts.get(t, 0) > 0 else "failed"} for t in required])
             self.persist()
 
     def measure(self):
@@ -576,6 +732,8 @@ class Operations:
 
     def tick(self):
         with self.lock:
+            if self.missions is not None:
+                self.missions.tick()
             if self.recorder and self.task["status"] == "recording":
                 reason = ""
                 storage = self.storage()
@@ -588,9 +746,10 @@ class Operations:
                 else:
                     now = time.monotonic()
                     live = self.live_topics()
-                    missing = [t for t in self.config["required_topics"] if now - live.get(t, -math.inf) >= DATA_TIMEOUT_SECONDS]
-                    if missing:
-                        reason = "设备数据中断：" + "、".join(missing)
+                    try:
+                        self._track_streams(now, live)
+                    except OSError as error:
+                        reason = "采集记录无法写入：" + str(error)
                 if reason:
                     self.failure_reason = reason
                     self.task.update(status="stopping", message=reason)
@@ -609,9 +768,12 @@ class Operations:
     def close(self):
         with self.lock:
             self.closed = True
+            if self.missions is not None:
+                self.missions.close()
             self.collection_cancel.set()
             self.measure_cancel.set()
         self.pool.shutdown(wait=True)
+        if self.models: self.models.close()
         if self.vision: self.vision.close()
         self.replay.close()
         self.stop_guarded()

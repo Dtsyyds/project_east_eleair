@@ -38,7 +38,7 @@ def d405(tmp_path):
     ops.close()
 
 
-def test_only_d405_required_and_missing_stream_still_fails(d405):
+def test_only_d405_monitored_and_missing_stream_warns(d405):
     ops, _, live = d405
     assert len(live) == 4 and all(t.startswith('/d405/camera/') for t in live)
     assert ops.snapshot()['capabilities']['collection']['profiles'] == [
@@ -46,8 +46,8 @@ def test_only_d405_required_and_missing_stream_still_fails(d405):
     ops.preflight()  # No industrial camera, fisheye, radar, EMAT or eddy input.
     for topic in list(live):
         stamp = live.pop(topic)
-        with pytest.raises(RuntimeError, match=topic):
-            ops.preflight()
+        ops.preflight()
+        assert next(c for c in ops.task["preflight_checks"] if c["label"] == topic)["status"] == "warning"
         live[topic] = stamp
     ops.storage = lambda: {'mounted': False, 'free_bytes': 100 * 1024**3}
     with pytest.raises(RuntimeError, match='采集盘'):
@@ -91,7 +91,8 @@ def test_exact_recorder_scope_and_metadata(d405, monkeypatch, name):
     assert actual == expected
     record = json.loads((ops.run_dir / 'run.json').read_text())
     assert record['record_topics'] == expected
-    assert record['required_topics'] == config['required_topics']
+    assert record['required_topics'] == ops.collection_selection({})[2]
+    assert set(config['required_topics']).issubset(record['required_topics'])
     assert record['camera_settings'] is None
 
 

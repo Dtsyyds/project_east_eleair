@@ -43,6 +43,17 @@ def load_system_config():
     config = yaml.safe_load(path.read_text())
     if os.environ.get("FIELD_DATA_ROOT"):
         config["data_root"] = os.environ["FIELD_DATA_ROOT"]
+    # The shipped console exposes this feature, so honor its YAML configuration
+    # without requiring an undocumented environment opt-in. Keep explicit
+    # per-system settings and an environment override for disabled deployments.
+    model_path = config_path("vision/model_workbench.yaml")
+    model_config = (yaml.safe_load(model_path.read_text()) or {}) if model_path.is_file() else {}
+    model_config.update(config.get("model_workbench", {}))
+    override = os.environ.get("INSPECTION_MODEL_WORKBENCH")
+    if override in ("0", "1"):
+        model_config["enabled"] = override == "1"
+    if model_config:
+        config["model_workbench"] = model_config
     return config
 
 

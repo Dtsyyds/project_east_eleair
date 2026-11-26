@@ -125,6 +125,21 @@ def test_shutdown_preserves_150_second_slam_budget(monkeypatch):
     assert now[0]>=20
 
 
+def test_camera_supervisor_can_finish_its_children_before_parent_escalates(monkeypatch):
+    now = [0.]
+    signals = []
+    class Camera:
+        pid = 300
+        def poll(self): return 0 if now[0] >= 25 else None
+    camera = Camera()
+    monkeypatch.setattr(robot_session.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(robot_session.time, 'sleep', lambda n: now.__setitem__(0, now[0]+n))
+    monkeypatch.setattr(robot_session.os, 'killpg', lambda pid, sig: signals.append(sig))
+    robot_session.stop_children([camera], camera_children=[camera])
+    assert signals == [robot_session.signal.SIGINT]
+    assert now[0] >= 25
+
+
 def test_slam_hung_service_escalates_only_after_150_seconds(monkeypatch):
     now=[0.0];signals=[]
     class Process:

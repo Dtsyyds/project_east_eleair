@@ -529,10 +529,21 @@ class MindVisionCameraNode(Node):
                 return
             head, layout, data, receive_ns, raw_frame = acquired
             raw_tick = int(head.uiTimeStamp) & 0xFFFFFFFF
+            previous_epoch = self._clock_mapper.epoch
             stamp_ns = self._clock_mapper.map(raw_tick, self.get_clock().now().nanoseconds)
             previous_stamp = self._header_stamp_ns[-1] if self._header_stamp_ns else None
             if previous_stamp is not None and stamp_ns <= previous_stamp:
                 raise RuntimeError(f"non-monotonic ROS image timestamp {stamp_ns} after {previous_stamp}")
+            if previous_epoch and self._clock_mapper.epoch != previous_epoch:
+                self.get_logger().warning(
+                    f"MindVision device clock recovered: epoch={self._clock_mapper.epoch} "
+                    f"reset_count={self._clock_mapper.reset_count} raw_tick={raw_tick} "
+                    f"header_stamp_ns={stamp_ns}")
+                # FPS windows cannot span different device clock epochs.
+                for window in (self._device_ticks, self._device_time_ns, self._header_stamp_ns,
+                               self._host_receive_ns, self._exposures_us,
+                               self._analog_gain_raw, self._f_analog_gain):
+                    window.clear()
             raw_gain = int(self._sdk.CameraGetAnalogGain(self._handle))
             stamp = _ros_time(stamp_ns)
             image = Image()
@@ -624,9 +635,10 @@ class MindVisionCameraNode(Node):
         status = DiagnosticStatus()
         status.name = "mindvision_camera"
         status.hardware_id = str(self._device.GetSn()) if self._device is not None else "unavailable"
-        # Humble's generated uint8 constants can be represented as a one-byte
-        # bytes object.  Normalize both that form and ordinary integers.
-        status.level = level[0] if isinstance(level, bytes) else int(level)
+        # diagnostic_msgs declares level as byte on this ROS installation;
+        # preserve its generated representation instead of assigning an int.
+        number = level[0] if isinstance(level, bytes) else int(level)
+        status.level = bytes([number]) if isinstance(DiagnosticStatus.OK, bytes) else number
         status.message = reason
         status.values = [
             KeyValue(key="streaming", value="false"),
@@ -669,6 +681,9 @@ class MindVisionCameraNode(Node):
             "preview_topic": str(self._value("preview_topic")),
             "raw_bayer_topic": str(self._value("raw_bayer_topic")),
             "streaming": "true",
+            "timestamp_epoch": str(self._clock_mapper.epoch),
+            "device_clock_reset_count": str(self._clock_mapper.reset_count),
+            "timestamp_source": "software_anchored_device_tick",
             "sdk_library": str(self._sdk_library),
             "sdk_version": str(self._sdk.CameraSdkGetVersionString()),
         }

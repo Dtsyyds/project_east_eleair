@@ -52,3 +52,5 @@ D405 专用方案的 `vision.algorithm_config` 选择 `d405/vertical_seam.yaml`�
 当前相机 `046041920527` 的配置保存于 `camera/tuning/046041920527.json`。2026-10-29 实测：手动曝光约 70877 μs、模拟增益 4×、AE 目标 70、白平衡 off、RGB 131/110/147、饱和度/Gamma/对比度均 100。当前设备不支持自动白平衡。三相机 launch 使用 1920×1200、10 Hz 发布；包内默认分辨率不等于当前 launch 的实际输出。
 
 采集、预检或回放期间禁止修改参数，仍可读取。请求按序列号及实际参数版本校验，避免多页面覆盖旧值；SDK 设置或保存失败会尝试回滚，回滚失败时停止输出并报告故障。新采集批次 `run.json.camera_settings` 记录启动时设备实际参数，包括尚未保存的预览参数。完整实测见 `docs/validation/20261029_camera_tuning.md`。
+
+`vision/model_workbench.yaml` 是可选模型工作台配置。`INSPECTION_MODEL_WORKBENCH=1` 显式加载；未启用时不读取工作台模型选择。只指定已安装训练环境和有 SHA 的预训练权重。标签和候选放 `.runtime/<platform>/model_workbench`，原算法 YAML 保持不变。完整操作及离线入口见 `apps/web_console/USAGE.md` 的“原图、标注、训练与模型替换”。

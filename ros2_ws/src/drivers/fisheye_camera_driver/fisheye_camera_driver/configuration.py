@@ -37,7 +37,13 @@ def validate_capture(width: int, height: int, fps: float, pixel_format: str) -> 
 def load_camera_info(path_value: str) -> dict[str, Any] | None:
     if not path_value:
         return None
-    path = Path(path_value.removeprefix("file://")).expanduser().resolve()
+    if path_value.startswith("package://"):
+        from ament_index_python.packages import get_package_share_directory
+
+        package, _, relative_path = path_value.removeprefix("package://").partition("/")
+        path = Path(get_package_share_directory(package)) / relative_path
+    else:
+        path = Path(path_value.removeprefix("file://")).expanduser().resolve()
     document = yaml.safe_load(path.read_text()) or {}
     required = ("image_width", "image_height", "camera_matrix", "distortion_coefficients",
                 "rectification_matrix", "projection_matrix")

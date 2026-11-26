@@ -6,6 +6,7 @@
   <title>定位与建图 · East Eleair</title>
   <link rel="stylesheet" href="theme.css?v=20261111-position">
   <script defer src="console.js?v=20261111-position"></script>
+  <script defer src="mission.js?v=tank-mission-b-v1"></script>
 </head>
 <body>
 <main>
@@ -90,6 +91,18 @@
     <p id="cloud-info">等待 /cloud_effected</p>
     <canvas id="cloud" aria-label="三维点云，拖动旋转，滚轮缩放"></canvas>
     <p class="hint">拖动旋转，滚轮缩放。“最近帧数”是累计显示数量，不是每秒帧率。预览最多每秒更新 5 次、2000 点/帧。默认保留 30 帧，上限 100 帧（20 万点）；卡顿时减少帧数。不改变地图保存精度。</p>
+    <details id="mission-panel">
+      <summary>离线罐壁任务预览（默认关闭）</summary>
+      <p>展开坐标 s（圆周弧长）/ z（高度），单位 m；曲面参数域，不是当前 XY 地图或刚体 TF。仅读取本地计划文件，不发送控制命令。</p>
+      <div class="toolbar">
+        <label>加载 plan.json<input id="mission-file" type="file" accept=".json,application/json"></label>
+        <button id="mission-reset" type="button">复位任务视图</button>
+        <button id="mission-clear" type="button">清除任务预览</button>
+      </div>
+      <p id="mission-info" role="status">尚未加载 · 灰：未检测，绿：有效检测，橙：需复扫，红：阻断，蓝虚线：人工连接。</p>
+      <canvas id="mission-canvas" width="1000" height="500" aria-label="罐壁 s,z 任务图；拖动平移，滚轮缩放" hidden></canvas>
+      <ul id="mission-tasks"></ul>
+    </details>
   </section>
 </main>
 </body>

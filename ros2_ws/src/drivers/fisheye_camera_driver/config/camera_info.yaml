@@ -1,0 +1,20 @@
+image_width: 640
+image_height: 480
+camera_name: fisheye
+distortion_model: plumb_bob
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [276.07341359798966, 0.0, 323.9275504016162, 0.0, 276.2793454762076, 235.75683953743217, 0.0, 0.0, 1.0]
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.43238396657472905, 0.1294786968767629, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [276.07341359798966, 0.0, 323.9275504016162, 0.0, 0.0, 276.2793454762076, 235.75683953743217, 0.0, 0.0, 0.0, 1.0, 0.0]

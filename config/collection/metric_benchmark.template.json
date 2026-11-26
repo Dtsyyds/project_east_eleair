@@ -1,0 +1,37 @@
+{
+  "schema": "single_weld_benchmark_v1",
+  "purpose": null,
+  "physical_reference": null,
+  "geometry": {
+    "version": null,
+    "frame_id": null,
+    "origin_m": null,
+    "positive_direction": null,
+    "end_m": null,
+    "weld_id": null
+  },
+  "relations": {
+    "pose_to_reference": null,
+    "pose_to_weld": null
+  },
+  "calibration": {
+    "source": null,
+    "measurement_date": null,
+    "applicable_configuration": null,
+    "uncertainty": null,
+    "evidence_files": []
+  },
+  "independent_truth": {
+    "method": null,
+    "independent_of_tested_lio": null,
+    "checkpoints": [],
+    "calibration_event_ids": [],
+    "evaluation_event_ids": []
+  },
+  "synchronization": {
+    "verified": false,
+    "evidence": null
+  },
+  "expected_max_gap_s": null,
+  "verified": false
+}

@@ -1,0 +1,479 @@
+{
+  "schema_version": "tank_region_map_v1",
+  "map_version": "synthetic-region-1.0",
+  "tank_id": "TANK-SYNTHETIC",
+  "coordinate_system": "surface_s_z",
+  "origin": "synthetic_fixture",
+  "source_ref": "synthetic:deterministic-engineering-fixture-not-measured",
+  "asset": {
+    "schema_version": "inspection_cylinder_v1",
+    "asset_id": "TANK-SYNTHETIC",
+    "frame_id": "synthetic_tank",
+    "session_id": "mission-synthetic-1",
+    "origin": "synthetic_fixture",
+    "parameter_source": "synthetic:explicit-radius-4-height-12",
+    "configuration_version": "synthetic-asset-1",
+    "unit": "m",
+    "radius_m": 4.0,
+    "height_range_m": [
+      0.0,
+      12.0
+    ],
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "axis": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "circumferential_reference": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "positive_direction": 1,
+    "angle_zero_rad": 0.0,
+    "surface_tolerance_m": 0.03,
+    "binding_verified": false,
+    "verification_evidence": null,
+    "plates": [
+      {
+        "id": "P-SYN-1",
+        "range_m": [
+          0.0,
+          12.0
+        ]
+      }
+    ]
+  },
+  "geometry_evidence": {
+    "status": "synthetic",
+    "source_ref": "synthetic:fixture-design"
+  },
+  "relationships": {
+    "map_to_tank": {
+      "status": "unverified",
+      "source_ref": "A:rdk_contract.json:coordinates_and_time.unverified"
+    },
+    "imu_to_body": {
+      "status": "unverified",
+      "source_ref": "A:rdk_contract.json:coordinates_and_time.unverified"
+    },
+    "body_to_probe": {
+      "status": "unverified",
+      "source_ref": "A:rdk_contract.json:coordinates_and_time.unverified"
+    }
+  },
+  "cut": {
+    "geometric_adjacency": [
+      0,
+      "circumference"
+    ],
+    "automatic_crossing": false,
+    "portals": [],
+    "partition_policy": "explicit region membership; v1 blocks all cut-crossing edges"
+  },
+  "regions": [
+    {
+      "region_id": "R-SYN-1",
+      "bounds_sz_m": [
+        0.0,
+        0.0,
+        12.0,
+        10.0
+      ],
+      "entry_node": "entry",
+      "exit_nodes": [
+        "exit",
+        "exit-early",
+        "entry"
+      ],
+      "zones": [
+        {
+          "zone_id": "synthetic-confirmed-floor",
+          "state": "traversable",
+          "bounds_sz_m": [
+            0.0,
+            0.0,
+            12.0,
+            10.0
+          ],
+          "source_ref": "synthetic:permission-envelope",
+          "evidence": {
+            "status": "synthetic",
+            "source_ref": "synthetic:fixture-only"
+          }
+        },
+        {
+          "zone_id": "unknown-corner",
+          "state": "unknown",
+          "bounds_sz_m": [
+            0.1,
+            8.0,
+            2.0,
+            9.8
+          ],
+          "source_ref": "synthetic:unobserved"
+        },
+        {
+          "zone_id": "forbidden-corner",
+          "state": "forbidden",
+          "bounds_sz_m": [
+            9.0,
+            0.1,
+            11.8,
+            2.0
+          ],
+          "source_ref": "synthetic:exclusion"
+        }
+      ]
+    }
+  ],
+  "nodes": {
+    "entry": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        2,
+        1,
+        1.5707963267948966
+      ]
+    },
+    "w1-in": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        2,
+        2,
+        1.5707963267948966
+      ]
+    },
+    "w1-out": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        2,
+        5,
+        1.5707963267948966
+      ]
+    },
+    "w2-in": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        6,
+        2,
+        1.5707963267948966
+      ]
+    },
+    "w2-out": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        6,
+        5,
+        1.5707963267948966
+      ]
+    },
+    "ring-in": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        7,
+        7,
+        0
+      ]
+    },
+    "ring-out": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        10,
+        7,
+        0
+      ]
+    },
+    "exit": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        11,
+        7,
+        0
+      ]
+    },
+    "exit-early": {
+      "region_id": "R-SYN-1",
+      "pose_sz_yaw": [
+        3,
+        6,
+        0
+      ]
+    }
+  },
+  "tasks": [
+    {
+      "task_id": "W-L1",
+      "weld_id": "W-L1",
+      "plate_id": "P-SYN-1",
+      "region_id": "R-SYN-1",
+      "type": "weld_scan",
+      "kind": "longitudinal",
+      "from": "w1-in",
+      "to": "w1-out",
+      "path": [
+        {
+          "kind": "line",
+          "start": [
+            2,
+            2
+          ],
+          "end": [
+            2,
+            5
+          ]
+        }
+      ],
+      "length_m": 3.0,
+      "scan_interval_m": [
+        0.0,
+        3.0
+      ],
+      "allowed_directions": [
+        "forward"
+      ],
+      "source_ref": "synthetic:design:W-L1"
+    },
+    {
+      "task_id": "W-L2",
+      "weld_id": "W-L2",
+      "plate_id": "P-SYN-1",
+      "region_id": "R-SYN-1",
+      "type": "weld_scan",
+      "kind": "longitudinal",
+      "from": "w2-in",
+      "to": "w2-out",
+      "path": [
+        {
+          "kind": "line",
+          "start": [
+            6,
+            2
+          ],
+          "end": [
+            6,
+            5
+          ]
+        }
+      ],
+      "length_m": 3.0,
+      "scan_interval_m": [
+        0.0,
+        3.0
+      ],
+      "allowed_directions": [
+        "forward"
+      ],
+      "source_ref": "synthetic:design:W-L2"
+    },
+    {
+      "task_id": "W-R1",
+      "weld_id": "W-R1",
+      "plate_id": "P-SYN-1",
+      "region_id": "R-SYN-1",
+      "type": "weld_scan",
+      "kind": "circumferential",
+      "from": "ring-in",
+      "to": "ring-out",
+      "path": [
+        {
+          "kind": "line",
+          "start": [
+            7,
+            7
+          ],
+          "end": [
+            10,
+            7
+          ]
+        }
+      ],
+      "length_m": 3.0,
+      "scan_interval_m": [
+        0.0,
+        3.0
+      ],
+      "allowed_directions": [
+        "forward"
+      ],
+      "source_ref": "synthetic:design:W-R1"
+    }
+  ],
+  "connections": [
+    {
+      "edge_id": "C-entry",
+      "from": "entry",
+      "to": "w1-in",
+      "path": [
+        {
+          "kind": "line",
+          "start": [
+            2,
+            1
+          ],
+          "end": [
+            2,
+            2
+          ]
+        }
+      ],
+      "permitted": true,
+      "corridor_ids": [
+        "synthetic-confirmed-floor"
+      ],
+      "crosses_cut": false,
+      "source_ref": "synthetic:approved-corridor:C-entry"
+    },
+    {
+      "edge_id": "C-12",
+      "from": "w1-out",
+      "to": "w2-in",
+      "path": [
+        {
+          "kind": "arc",
+          "center": [
+            3,
+            5
+          ],
+          "radius_m": 1.0,
+          "start_angle_rad": 3.141592653589793,
+          "sweep_rad": -1.5707963267948966
+        },
+        {
+          "kind": "line",
+          "start": [
+            3,
+            6
+          ],
+          "end": [
+            7,
+            6
+          ]
+        },
+        {
+          "kind": "arc",
+          "center": [
+            7,
+            5
+          ],
+          "radius_m": 1.0,
+          "start_angle_rad": 1.5707963267948966,
+          "sweep_rad": -1.5707963267948966
+        },
+        {
+          "kind": "line",
+          "start": [
+            8,
+            5
+          ],
+          "end": [
+            8,
+            2
+          ]
+        },
+        {
+          "kind": "arc",
+          "center": [
+            7,
+            2
+          ],
+          "radius_m": 1.0,
+          "start_angle_rad": 0,
+          "sweep_rad": -3.141592653589793
+        }
+      ],
+      "permitted": true,
+      "corridor_ids": [
+        "synthetic-confirmed-floor"
+      ],
+      "crosses_cut": false,
+      "source_ref": "synthetic:approved-corridor:C-12"
+    },
+    {
+      "edge_id": "C-2R",
+      "from": "w2-out",
+      "to": "ring-in",
+      "path": [
+        {
+          "kind": "line",
+          "start": [
+            6,
+            5
+          ],
+          "end": [
+            6,
+            6
+          ]
+        },
+        {
+          "kind": "arc",
+          "center": [
+            7,
+            6
+          ],
+          "radius_m": 1.0,
+          "start_angle_rad": 3.141592653589793,
+          "sweep_rad": -1.5707963267948966
+        }
+      ],
+      "permitted": true,
+      "corridor_ids": [
+        "synthetic-confirmed-floor"
+      ],
+      "crosses_cut": false,
+      "source_ref": "synthetic:approved-corridor:C-2R"
+    },
+    {
+      "edge_id": "C-exit",
+      "from": "ring-out",
+      "to": "exit",
+      "path": [
+        {
+          "kind": "line",
+          "start": [
+            10,
+            7
+          ],
+          "end": [
+            11,
+            7
+          ]
+        }
+      ],
+      "permitted": true,
+      "corridor_ids": [
+        "synthetic-confirmed-floor"
+      ],
+      "crosses_cut": false,
+      "source_ref": "synthetic:approved-corridor:C-exit"
+    },
+    {
+      "edge_id": "C-early",
+      "from": "w1-out",
+      "to": "exit-early",
+      "path": [
+        {
+          "kind": "arc",
+          "center": [
+            3,
+            5
+          ],
+          "radius_m": 1.0,
+          "start_angle_rad": 3.141592653589793,
+          "sweep_rad": -1.5707963267948966
+        }
+      ],
+      "permitted": true,
+      "corridor_ids": [
+        "synthetic-confirmed-floor"
+      ],
+      "crosses_cut": false,
+      "source_ref": "synthetic:approved-corridor:C-early"
+    }
+  ]
+}

@@ -74,7 +74,7 @@ hardware:
   publish_rough_extrinsics: false
   start_eddy: true
   start_sync: false
-  d405_serial_number: 260322276866,352122271190
+  d405_serial_number: "260322276866,352122271190,261922274549"
   d405_rgb_profile: 640x480x15
   d405_depth_profile: 640x480x15
   mindvision_resolution_index: 3

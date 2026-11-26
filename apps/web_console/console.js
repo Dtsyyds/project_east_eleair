@@ -8,7 +8,7 @@
   const MAX_LOG = 200, MAX_MESSAGE = 1024 * 1024, MAX_BUFFER = 64 * 1024;
   const STREAM_IDS = ["mindvision", "fisheye", "depth_camera"];
   const TASK_STAGES = ["preflighting", "ready", "starting", "recording", "stopping", "finalizing", "complete"];
-  const SIDE_EFFECTS = new Set(["vision.start", "vision.capture_start", "vision.stop", "vision.save_sample", "vision.select_candidate", "vision.clear_selection", "collection.start", "collection.stop", "emat.measure", "replay.start", "replay.pause", "replay.resume", "replay.stop", "evidence.save_displayed", "evidence.save_next", "event.mark", "chassis.move", "chassis.stop", "camera.settings.apply", "camera.settings.save"]);
+  const SIDE_EFFECTS = new Set(["model.label", "model.train", "model.cancel", "model.activate", "model.rollback", "vision.start", "vision.capture_start", "vision.stop", "vision.save_sample", "vision.select_candidate", "vision.clear_selection", "collection.start", "collection.stop", "emat.measure", "replay.start", "replay.pause", "replay.resume", "replay.stop", "evidence.save_displayed", "evidence.save_next", "event.mark", "chassis.move", "chassis.stop", "camera.settings.apply", "camera.settings.save"]);
   const $ = id => document.getElementById(id);
   const monoNow = () => performance.now();
   const isoNow = () => new Date().toISOString();
@@ -42,7 +42,7 @@
     pose:null, trajectory:[], trajectoryFrame:null, bridge:null, control:null, storage:null, task:null, measurement:null,
     tracking:null, trackingByFrame:new Map(), events:[], history:[], alerts:new Map(), acknowledged:new Set(),
     response:null, logs:[], requests:new Map(), requestHistory:[], uncertainActions:new Set(),
-    eddySamples:[], eddyMeta:null, streams:Object.create(null), lifecycleDiscards:0
+    eddySamples:[], streams:Object.create(null), lifecycleDiscards:0
   };
   let socket = null, retryTimer = null, retryDelay = 1000, renderTimer = null, sequence = 0;
   let pageReconnectWanted = false, restoringReadStateFor = 0;
@@ -79,6 +79,9 @@
   function resetConnectionScope() {
     window.CameraTuning.reset();
     window.VisionControls.reset();
+    window.ModelWorkbench.reset();
+    window.MissionStatus.reset();
+    resetWave();
     state.connectionId++;
     state.capabilities = null; state.capabilitiesAt = null; state.mode = null; state.bridge = null;
     state.task = null; state.measurement = null; state.storage = null;
@@ -319,11 +322,26 @@
 
   function acceptHistory(values) {if (Array.isArray(values)) state.history = C.redact(values.slice(0, 100));}
 
+  // Freeze the visible history while the live buffer continues collecting frames.
+  const wave = {history:null, index:0, channel:null, drag:null, kind:null};
+  function resetWave() {
+    state.eddySamples.length=0;
+    Object.assign(wave,{history:null,index:0,channel:null,drag:null,kind:null});
+    $("eddy-legend").replaceChildren();
+  }
+
   function acceptEddy(value) {
-    if (!C.isObject(value)) return;
-    const channels = Array.isArray(value.channel_mean) ? value.channel_mean.filter(C.finite).slice(0, 32) : null;
-    if (!channels?.length) return;
-    C.boundedPush(state.eddySamples, {at:monoNow(), values:channels}, 600); state.eddyMeta = record(value, true);
+    if (!C.isObject(value)) return false;
+    const n=value.channel_count, count=value.samples_per_channel;
+    const raw=n===8 && count===20 && Array.isArray(value.data) &&
+      value.data.length===n*count && value.data.every(C.finite);
+    if (!raw && !(Array.isArray(value.channel_mean) && value.channel_mean.length &&
+                  value.channel_mean.length<=8 && value.channel_mean.every(C.finite))) return false;
+    const kind=raw?"raw":"mean";
+    if (wave.kind!==kind) resetWave();
+    wave.kind=kind;
+    C.boundedPush(state.eddySamples,value,600);
+    return true;
   }
 
   function acceptTracking(value) {
@@ -372,6 +390,8 @@
     const payload = packet.payload, kind = packet.header.msg_type;
     window.CameraTuning.receive(packet);
     window.VisionControls.receive(packet);
+    window.ModelWorkbench.receive(packet);
+    window.MissionStatus.receive(packet);
     if (payload.camera_settings?.status === 'completed') {
       state.uncertainActions.delete('camera.settings.apply');
       state.uncertainActions.delete('camera.settings.save');
@@ -395,9 +415,7 @@
     if (payload.event || payload.events) acceptEvents(payload.event || payload.events);
     if (Array.isArray(payload.history)) acceptHistory(payload.history);
     if (C.isObject(payload.tracking_result)) acceptTracking(payload.tracking_result);
-    if (C.isObject(payload.eddy_mean)) acceptEddy(payload.eddy_mean);
-    if (C.isObject(payload.eca?.mean)) acceptEddy(payload.eca.mean);
-    else if (C.isObject(payload.eca?.raw)) acceptEddy(payload.eca.raw);
+    if (!acceptEddy(payload.eca?.raw)) acceptEddy(payload.eca?.mean || payload.eddy_mean);
     if (kind === "status_update") {
       if (C.isObject(payload.devices)) updateDevices(payload.devices);
       if (C.isObject(payload.streams)) updateStreamHealth(payload.streams);
@@ -694,26 +712,107 @@
   }
 
   function drawEddy() {
-    const canvas=$("eddy-chart"),{context,width,height}=setupCanvas(canvas);context.clearRect(0,0,width,height);
-    if(!state.eddySamples.length){
-      context.fillStyle=theme.text;context.font="12px sans-serif";context.textAlign="center";
-      context.fillText("等待涡流通道均值",width/2,height/2);context.textAlign="start";return;
+    const canvas=$("eddy-chart"), {context:ctx,width,height,ratio}=setupCanvas(canvas);
+    ctx.clearRect(0,0,width,height);
+    const frames=wave.history || state.eddySamples, live=!wave.history;
+    $("eddy-live").disabled=live;
+    const seek=$("eddy-seek");
+    seek.max=Math.max(0,frames.length-1);
+    const index=live?frames.length-1:wave.index;
+    seek.value=Math.max(0,index); seek.disabled=frames.length<2;
+    if (!frames.length) {
+      $("eddy-meta").textContent="等待涡流数据";
+      return;
     }
-    const channels=Math.min(8,state.eddySamples[0].values.length),colors=theme.channels;
+    const frame=frames[index], raw=wave.kind==="raw";
+    const channels=raw?frame.channel_count:frame.channel_mean.length;
     const legend=$("eddy-legend");
-    if(legend.childElementCount!==channels){
-      legend.replaceChildren(...Array.from({length:channels},(_,c)=>{
-        const label=document.createElement("span");label.textContent="CH"+(c+1);label.style.color=colors[c];return label;
+    if (legend.childElementCount!==channels) {
+      legend.replaceChildren(...Array.from({length:channels},(_,ch)=>{
+        const button=document.createElement("button");
+        button.type="button";button.textContent="CH"+(ch+1);button.style.color=theme.channels[ch];
+        button.onclick=()=>selectEddy(ch);
+        return button;
       }));
     }
-    for(let c=0;c<channels;c++){
-      const values=state.eddySamples.map(s=>s.values[c]).filter(C.finite);if(values.length<2)continue;
-      const min=Math.min(...values),max=Math.max(...values),range=Math.max(max-min,1e-9),buckets=Math.min(Math.floor(width),values.length),step=values.length/buckets;
-      // Single-sample/constant buckets have zero span; round caps keep those points visible.
-      context.strokeStyle=colors[c];context.lineWidth=1;context.lineCap="round";context.beginPath();
-      for(let b=0;b<buckets;b++){const slice=values.slice(Math.floor(b*step),Math.max(Math.floor((b+1)*step),Math.floor(b*step)+1)),lo=Math.min(...slice),hi=Math.max(...slice),x=b/(buckets-1||1)*(width-1),y1=height-4-(lo-min)/range*(height-8),y2=height-4-(hi-min)/range*(height-8);context.moveTo(x,y1);context.lineTo(x,y2);}context.stroke();
+    const left=32*ratio, right=width-6*ratio, lane=height/channels;
+    const windowSize=raw?8:80;
+    const windowFrames=frames.slice(Math.max(0,index-windowSize+1),index+1);
+    let selectedRange="";
+    for(let ch=0;ch<channels;ch++) {
+      const selected=wave.channel===ch;
+      legend.children[ch].setAttribute("aria-pressed",String(selected));
+      const values=raw?windowFrames.flatMap(f=>Array.from({length:f.samples_per_channel},(_,i)=>f.data[i*channels+ch])):
+        windowFrames.map(f=>f.channel_mean[ch]);
+      const valid=values.filter(C.finite);
+      if(!valid.length)continue;
+      const lo=Math.min(...valid),hi=Math.max(...valid),mid=(lo+hi)/2;
+      const range=Math.max(hi-lo,1),center=(ch+.5)*lane;
+      if(selected)selectedRange=" · CH"+(ch+1)+" "+lo.toFixed(1)+" 至 "+hi.toFixed(1)+(raw?" mV":"");
+      ctx.globalAlpha=wave.channel===null||selected?1:.36;
+      ctx.fillStyle=ctx.strokeStyle=theme.channels[ch];ctx.font=(10*ratio)+"px sans-serif";
+      ctx.fillText("CH"+(ch+1),2*ratio,center+3*ratio);
+      ctx.lineWidth=(selected?2.6:1.4)*ratio;ctx.lineJoin="round";ctx.beginPath();
+      let started=false;
+      values.forEach((v,i)=>{
+        if(!C.finite(v)){started=false;return;}
+        const slots=raw?windowSize*frame.samples_per_channel:values.length;
+        const x=left+(slots-values.length+i)*(right-left)/Math.max(slots-1,1), y=center-(v-mid)/range*lane*.75;
+        if(started)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+        if(values.length===1)ctx.lineTo(x+ratio,y);
+        started=true;
+      });
+      ctx.stroke();
     }
-    const d=state.eddyMeta?.data;$("eddy-meta").textContent="channel_mean 预览 · 通道 "+channels+" · 样本时间 "+valueText(C.stamp(d?.stamp_ns))+" · 单位 "+valueText(d?.unit)+" · 各通道独立纵向缩放，不比较跨通道幅值 · 每像素 min/max 保峰；非原始波形。";
+    ctx.globalAlpha=1;
+    $("eddy-meta").textContent=(live?"实时":"历史")+" · "+(raw?"原始波形 · "+windowFrames.length+" 帧 × 20 点/通道 · mV":"通道均值趋势 · 最近 80 帧以内")+
+      " · 各通道独立缩放"+selectedRange+" · 时间戳 "+valueText(C.stamp(frame.stamp_ns));
+  }
+
+  function selectEddy(channel) {
+    wave.channel=wave.channel===channel?null:channel;
+    drawEddy();
+  }
+
+  function freezeEddy() {
+    if(!wave.history && state.eddySamples.length) {
+      wave.history=state.eddySamples.slice();
+      wave.index=wave.history.length-1;
+    }
+  }
+
+  function bindEddy() {
+    const canvas=$("eddy-chart");
+    $("eddy-live").onclick=()=>{wave.history=null;drawEddy();};
+    $("eddy-seek").oninput=event=>{
+      const index=Number(event.target.value);
+      freezeEddy();wave.index=index;drawEddy();
+    };
+    canvas.onpointerdown=e=>{
+      if(e.button!==0 || !state.eddySamples.length || wave.drag)return;
+      wave.drag={id:e.pointerId,x:e.clientX,moved:false};
+      canvas.setPointerCapture(e.pointerId);
+    };
+    canvas.onpointermove=e=>{
+      const drag=wave.drag;
+      if(!drag || drag.id!==e.pointerId)return;
+      const dx=e.clientX-drag.x;
+      if(!drag.moved && Math.abs(dx)<4)return;
+      if(!drag.moved){freezeEddy();drag.index=wave.index;drag.moved=true;}
+      wave.index=Math.max(0,Math.min(wave.history.length-1,drag.index-Math.round(dx/5)));
+      drawEddy();
+    };
+    canvas.onpointerup=e=>{
+      const drag=wave.drag;
+      if(!drag || drag.id!==e.pointerId)return;
+      wave.drag=null;
+      if(!drag.moved) {
+        const rect=canvas.getBoundingClientRect(), count=$("eddy-legend").childElementCount;
+        const channel=Math.floor((e.clientY-rect.top)*count/rect.height);
+        if(channel>=0 && channel<count)selectEddy(channel);
+      }
+    };
+    canvas.onlostpointercapture=()=>{wave.drag=null;};
   }
 
   function fillDefinitionList(node, entries) {
@@ -781,6 +880,15 @@
     const progress=C.finite(d.progress_percent)?Math.max(0,Math.min(100,d.progress_percent)):index>=0?index/(TASK_STAGES.length-1)*100:0;$("task-progress").style.width=progress+"%";
     $("task-metrics").innerHTML="<span>elapsed <strong>"+escapeHtml(C.finite(d.elapsed_seconds)?d.elapsed_seconds.toFixed(1)+"s":"未知")+"</strong></span><span>写入量 <strong>"+escapeHtml(bytesText(d.bytes_written))+"</strong></span><span>剩余空间 <strong>"+escapeHtml(bytesText(d.free_bytes??state.storage?.data?.free_bytes))+"</strong></span><span>MCAP <strong>"+escapeHtml(valueText(d.mcap_status))+"</strong></span><span>视频 <strong>"+escapeHtml(valueText(d.video_status))+"</strong></span>";
     $("task-message").textContent=C.clip(d.message||d.error||(state.task?"板端未提供状态说明":"等待任务状态。"),500);
+    if ($("collection-stream-status")) {
+      checkNodes("collection-stream-status", (d.sensor_status || []).map(sensor => ({label: sensor.label,
+        status: sensor.status === "missing" ? "warning" : "passed",
+        message: sensor.status === "missing" ? "数据缺失，任务继续，等待恢复" : sensor.status === "on_demand" ? "已启用，按发布情况记录" : "数据正常"})), "开始采集后显示所选传感器状态");
+      const activeGaps = Array.isArray(d.active_interruptions) ? d.active_interruptions : [];
+      $("collection-gap-status").textContent = d.interruption_count ? "累计 " + d.interruption_count + " 段数据缺口，当前 " + activeGaps.length + " 路中断。" +
+        activeGaps.slice(0, 8).map(gap => (gap.topics || []).join("、") + "：" + Number(gap.duration_seconds || 0).toFixed(1) + " 秒").join("；") +
+        "。完整起止记录随采集文件保存。" : "尚无数据缺口记录。";
+    }
     checkNodes("preflight-checks",Array.isArray(d.preflight_checks)?d.preflight_checks:[],"尚无预检结果");
     const finalize=Array.isArray(d.finalize_checks)?d.finalize_checks:[];
     checkNodes("finalize-checks",finalize.length?finalize:[
@@ -797,8 +905,39 @@
 
   function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);}
 
+  let collectionSensorDraft = null;
+  function renderCollectionSensors() {
+    const container = $("collection-sensors");
+    if (!container) return;
+    const capability = state.capabilities?.collection;
+    const catalog = capability?.sensor_selection === true && Array.isArray(capability.sensors) ? capability.sensors : [];
+    const task = state.task?.data || {};
+    const active = ["preflighting", "starting", "recording", "stopping", "finalizing"].includes(task.status);
+    const pending = actionInFlight("collection.start") || actionInFlight("collection.preflight");
+    const signature = JSON.stringify(catalog.map(s => [s.id, s.label]));
+    if (container.dataset.catalog !== signature) {
+      container.dataset.catalog = signature;
+      const previous = collectionSensorDraft;
+      collectionSensorDraft = catalog.length ? new Set(catalog.filter(s => previous ? previous.has(s.id) : s.default_enabled !== false).map(s => s.id)) : null;
+      container.replaceChildren();
+      for (const sensor of catalog) {
+        const label = document.createElement("label"), input = document.createElement("input"), text = document.createElement("span");
+        input.type = "checkbox"; input.dataset.sensor = sensor.id; input.style.width = "auto";
+        input.onchange = () => {if (input.checked) collectionSensorDraft.add(sensor.id); else collectionSensorDraft.delete(sensor.id); renderButtons();};
+        text.textContent = sensor.label; label.append(input, text); container.appendChild(label);
+      }
+    }
+    if (active && Array.isArray(task.sensors)) collectionSensorDraft = new Set(task.sensors);
+    for (const input of container.querySelectorAll("input")) {input.checked = collectionSensorDraft?.has(input.dataset.sensor) === true; input.disabled = active || pending || !state.connected;}
+    $("profile").disabled = active || pending;
+    $("collection-selection-help").textContent = !catalog.length ? "当前板端未提供传感器选择能力，使用板端默认采集范围。" :
+      active ? "本次采集范围已固定。设备断流会标记缺口，恢复后继续同一任务。" :
+      collectionSensorDraft?.size === 0 ? "请至少启用一个传感器。" : "默认全部选中，仅记录所选传感器；停止后可修改，不影响实时预览。";
+  }
+
   function collectionParameters() {
     const output={task_name:$("task-name").value.trim(),asset_id:$("asset-id").value.trim(),seam_id:$("seam-id").value.trim(),operator_note:$("task-note").value.trim(),profile:$("profile").value};
+    if (collectionSensorDraft !== null) output.sensors = [...collectionSensorDraft];
     for(const key of Object.keys(output))if(!output[key])delete output[key];return output;
   }
 
@@ -829,12 +968,14 @@
 
   function renderButtons() {
     const status=String(state.task?.data?.status||"idle").toLowerCase();
+    renderCollectionSensors();
+    const noSensors = collectionSensorDraft !== null && collectionSensorDraft.size === 0;
     const pre=operationGate("collection.preflight"),start=operationGate("collection.start"),stop=operationGate("collection.stop"),query=operationGate("collection.status");
-    $("preflight").disabled=!pre.allowed||actionInFlight("collection.preflight")||["starting","recording","stopping","finalizing"].includes(status);
+    $("preflight").disabled=noSensors||!pre.allowed||actionInFlight("collection.preflight")||["starting","recording","stopping","finalizing"].includes(status);
     const busy=["preflighting","starting","recording","stopping","finalizing"].includes(status);
     const replayBusy=["starting","playing","paused","stopping"].includes(window.TankReplay.snapshot().state?.status)||actionInFlight("replay.start");
     const measureBusy=["running","stopping"].includes(state.measurement?.data?.status);
-    $("start-recording").disabled=!start.allowed||actionInFlight("collection.start")||busy||replayBusy;
+    $("start-recording").disabled=noSensors||!start.allowed||actionInFlight("collection.start")||busy||replayBusy;
     $("stop-recording").disabled=!stop.allowed||actionInFlight("collection.stop")||(!["starting","recording"].includes(status)&&!measureBusy);
     $("quick-start").disabled=$("start-recording").disabled;
     $("quick-stop").disabled=$("stop-recording").disabled;
@@ -856,6 +997,8 @@
     const control=controlGate();$("move").disabled=!control.allowed||actionInFlight("chassis.move");$("stop").disabled=!control.allowed||actionInFlight("chassis.stop");$("control-status").textContent=control.reason+"；零速度不是硬件急停。";
     const axes=Array.isArray(state.capabilities?.control?.axes)?state.capabilities.control.axes:[];for(const axis of ["vx","vy","wz"]){$(axis+"-field").classList.toggle("hidden",!axes.includes(axis));const limit=state.capabilities?.control?.limits?.[axis];if(C.finite(limit)){$(axis).min=-limit;$(axis).max=limit;}}
     window.VisionControls.render(state.connected,replayBusy);
+    window.ModelWorkbench.render(state.connected);
+    window.MissionStatus.render(state.connected);
     window.TankReplay.render(state.connected);
     window.LidarPreview.update(state.connected,state.connectionId);
     if (["starting","running","stopping"].includes(window.VisionControls.snapshot()?.status)||actionInFlight("vision.start")||actionInFlight("vision.capture_start")) {
@@ -894,6 +1037,7 @@
 
   function bindUi() {
     window.VisionControls.init({send:sendOperation, gate:operationGate, inFlight:actionInFlight});
+    window.ModelWorkbench.init({send:sendOperation, gate:operationGate, inFlight:actionInFlight});
     window.CameraTuning.init({send:sendOperation, gate:operationGate, inFlight:actionInFlight});
     document.querySelectorAll("nav button[data-view]").forEach(button=>button.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>{x.classList.toggle("active",x===button);x.setAttribute("aria-current",x===button?"page":"false");});document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+button.dataset.view));window.scrollTo(0,0);render();});
     $("connect").onclick=connect;$("disconnect").onclick=disconnect;
@@ -940,7 +1084,7 @@
     else if(location.hostname){const host=location.hostname.includes(":")?"["+location.hostname+"]":location.hostname;$("endpoint").value=(location.protocol==="https:"?"wss://":"ws://")+host+":9001";}
   }
 
-  buildDeviceCards();bindUi();window.TankReplay.init({send:sendOperation,gate:operationGate,inFlight:actionInFlight,taskStatus:()=>state.task?.data?.status});initializeEndpoint();updateConnectionUi("未连接","warn");startRenderLoop();render();
+  buildDeviceCards();bindUi();bindEddy();window.TankReplay.init({send:sendOperation,gate:operationGate,inFlight:actionInFlight,taskStatus:()=>state.task?.data?.status});initializeEndpoint();updateConnectionUi("未连接","warn");startRenderLoop();render();
   if(location.protocol!=="file:")connect();
   window.tankConsole=Object.freeze({snapshot,version:"TANK-CONSOLE-DELIVERY-V1"});
 })();

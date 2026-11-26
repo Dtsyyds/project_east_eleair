@@ -45,7 +45,10 @@ def stop_process(process, timeout=15):
 def configure_bridge(params, config):
     params.update({"local_server_port": int(config["websocket_port"]),
                    "tank_inspection.operations_topic": "/inspection/operations",
-                   "tank_inspection.emat_topic": "/inspection/ultrasound/raw"})
+                   "tank_inspection.emat_topic": "/inspection/ultrasound/raw" if config.get("emat", {}).get("enabled", True) else ""})
+    if "/duct_robot/telemetry/chassis" in config.get("required_topics", []):
+        params["tank_inspection.chassis_status_topic"] = "/inspection/chassis/health"
+        params["tank_inspection.chassis_status_type"] = "std_msgs/msg/String"
     # Do not present deliberately disabled devices as expected live inputs.
     for flag, names in {
         "start_mindvision": ("mindvision_topic",),
