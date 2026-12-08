@@ -1,0 +1,23 @@
+version: fixture-v1
+provenance: fixture
+calibration_id: synthetic-top-down-100mm
+expected_intrinsics_sha256: 7ea91f1408362abb09f692ba6d09820bc78fd5af8118e7ff124a8a591c88d604
+# Distances in mm. Probe origin is the front work point, X forward, Y left, Z up.
+source_clock: ros
+depth_frame: camera_depth_optical_frame
+probe_frame: probe_workpoint
+depth_to_probe_rotation: [[0, -1, 0], [-1, 0, 0], [0, 0, -1]]
+depth_to_probe_translation_mm: [25, 0, 99]
+observe_forward_mm: [2, 48]
+half_width_mm: 12
+camera_working_distance_mm: [80, 120]
+probe_clearance_mm: 1
+stop_distance_mm: 35
+height_threshold_mm: 0.75
+grid_mm: 0.5
+reference_band_mm: 6
+max_candidate_span_mm: 10
+surface_tolerance_mm: 4
+max_background_relief_mm: 3
+max_age_ms: 700
+min_valid_ratio: 0.85

@@ -126,11 +126,12 @@
   }
 
   function sendOperation(action, parameters = {}, options = {}) {
+    if (window.ConsoleTaskStop?.active() && (SIDE_EFFECTS.has(action) || /\.(start|resume|preflight|measure)$/.test(action))) {notice("正在停止任务，请等待封包结果");return null;}
     const gate = operationGate(action);
     if (!gate.allowed) {notice(gate.reason);return null;}
     if (SIDE_EFFECTS.has(action) && actionInFlight(action)) {notice("该操作已有请求在处理或结果未知，未重复发送。");return null;}
     const id = requestId();
-    const payload = {action, request_id:id, client_id:clientId, parameters:C.redact(parameters)};
+    const payload = {action, request_id:id, client_id:clientId, parameters:action.startsWith("model.") ? parameters : C.redact(parameters)};
     if (options.token) payload.token = options.token;
     if (!sendEnvelope(gate.spec.msg_type, payload, "发送操作 " + action + " request_id=" + id)) return null;
     if(action==="emat.measure") state.measurement=record({status:"running",message:"正在测厚…",progress_percent:0,request_id:id,source:parameters.source});
@@ -665,7 +666,7 @@
       node.summary.className=node.card.className.replace("device", "sensor-row");
       node.summaryStatus.textContent=assessment.label;
       node.summary.title=data?C.clip(data.reason || item.reason || assessment.label):"等待板端自检";
-      node.reason.textContent=data?C.clip(data.reason || item.reason || "未提供最近原因"):"等待板端自检";
+      node.reason.textContent=data?C.clip((key==="eddy_current" && assessment.fresh && eddyProtocolLabel(data)) || data.reason || item.reason || "未提供最近原因"):"等待板端自检";
       node.detail.textContent=data?"topic: "+valueText(data.topic)+"\ntype: "+valueText(data.message_type)+"\n收到/有效/无效: "+[valueText(data.received),valueText(data.accepted),valueText(data.invalid)].join("/")+"\nstamp_ns: "+valueText(C.stamp(data.stamp_ns))+"\n接收年龄: "+(assessment.ageMs==null?"未知":(assessment.ageMs/1000).toFixed(1)+"s")+" · 新鲜阈值 "+(freshnessFor(key,data)/1000).toFixed(1)+"s": "";
     }
   }
@@ -711,9 +712,30 @@
     context.fillStyle=theme.warning;const end=state.trajectory[state.trajectory.length-1],ex=pad+(end.x-minX)/rangeX*(width-2*pad),ey=height-pad-(end.y-minY)/rangeY*(height-2*pad);context.beginPath();context.arc(ex,ey,5,0,Math.PI*2);context.fill();
   }
 
+  function eddyProtocolLabel(device) {
+    const p=device?.protocol;
+    if (!p) return "";
+    if (!p.open) return "涡流接口已断开";
+    if (!p.replied) return "涡流接口已打开，等待匹配应答";
+    if (p.reply===0xe0) {
+      const commands={1:"设置幅值",2:"设置频率",17:"查询幅值",18:"查询频率",19:"DDS 自检"};
+      const stages=["","参数非法","写入失败","读取失败","寄存器读回不一致"];
+      const hal=["成功","错误","忙","超时"];
+      return "设备已应答 · "+(commands[p.request] || "指令")+"失败 · "+(stages[p.stage] || "阶段 "+p.stage)+
+        " · "+(hal[p.status] || "状态 "+p.status)+" · "+(p.stage===4?"首个不一致字节索引 ":"附加信息 ")+p.detail;
+    }
+    const names={17:"幅值读回",18:"频率读回",129:"幅值设置读回",130:"频率设置读回",147:"DDS 自检通过"};
+    return "设备已应答 · "+(names[p.reply] || "收到控制响应")+
+      (p.reply===147?"":" "+p.value+([18,130].includes(p.reply)?" Hz":""));
+  }
+
   function drawEddy() {
     const canvas=$("eddy-chart"), {context:ctx,width,height,ratio}=setupCanvas(canvas);
     ctx.clearRect(0,0,width,height);
+    const device=currentRecord(state.devices.eddy_current);
+    const deviceData=device && assess(device,"eddy_current").fresh ? device.data : null;
+    const protocol=eddyProtocolLabel(deviceData);
+    $("eddy-protocol").textContent=protocol ? protocol+" · 驱动累计采样 "+deviceData.protocol.sample_frames+" 帧" : "";
     const frames=wave.history || state.eddySamples, live=!wave.history;
     $("eddy-live").disabled=live;
     const seek=$("eddy-seek");
@@ -730,7 +752,7 @@
     if (legend.childElementCount!==channels) {
       legend.replaceChildren(...Array.from({length:channels},(_,ch)=>{
         const button=document.createElement("button");
-        button.type="button";button.textContent="CH"+(ch+1);button.style.color=theme.channels[ch];
+        button.type="button";button.textContent="CH"+(ch+1)+(ch%2===0?" 幅值差":" 相位差");button.style.color=theme.channels[ch];
         button.onclick=()=>selectEddy(ch);
         return button;
       }));
@@ -961,7 +983,7 @@
     const axes=Array.isArray(state.capabilities?.control?.axes)?state.capabilities.control.axes:[];
     if(!axes.length){notice("板端未声明支持的自由度。");return;}
     const parameters={};
-    for(const axis of axes){if(!["vx","vy","wz"].includes(axis))continue;const input=$(axis),text=input.value.trim(),value=Number(text),limit=state.capabilities?.control?.limits?.[axis];if(!text||!Number.isFinite(value)){notice(axis+" 数值无效");return;}if(!C.finite(limit)||limit<=0){notice("板端未提供 "+axis+" 限速");return;}if(Math.abs(value)>limit){notice(axis+" 超出板端限速 ±"+limit);return;}parameters[axis]=stop?0:value;}
+    for(const axis of axes){if(!["vx","vy","wz"].includes(axis))continue;const input=$(axis),text=input.value.trim(),value=Number(text),limit=state.capabilities?.control?.limits?.[axis];if(!text||!Number.isFinite(value)){notice(axis+" 数值无效");return;}if(limit!==null){if(!C.finite(limit)||limit<=0){notice("板端未提供 "+axis+" 限速");return;}if(Math.abs(value)>limit){notice(axis+" 超出板端限速 ±"+limit);return;}}parameters[axis]=stop?0:value;}
     if(!Object.keys(parameters).length){notice("没有可发送的受支持自由度。");return;}
     sendOperation(stop?"chassis.stop":"chassis.move",parameters,{token:$("control-token").value});
   }
@@ -993,9 +1015,9 @@
     $("add-marker").disabled=!mark.allowed||actionInFlight("event.mark");
     const snapshotAvailable=displayed.allowed||next.allowed||mark.allowed;setBadge("snapshot-capability",snapshotAvailable?"板端事件能力已声明":"事件能力不可用",snapshotAvailable?"good":"warn");
     $("snapshot-disabled-reason").textContent=!snapshotAvailable?mark.reason:!cache?"板端未声明显示帧缓存：只能请求下一处理帧或添加标记。":"“当前显示帧”发送精确 frame_ref；accepted 仅表示入队，complete/hash 才表示完整。";
-    const history=operationGate("history.list");$("query-history").disabled=!history.allowed||actionInFlight("history.list");$("history-reason").textContent=history.allowed?"列表来自板端配置的数据根/登记索引；封存源 run 只读。":history.reason;
+    const history=operationGate("history.list");$("query-history").disabled=!history.allowed||actionInFlight("history.list");$("history-reason").textContent=history.allowed?"在数据回放页可选择和管理已封口的车端采集包。":history.reason;
     const control=controlGate();$("move").disabled=!control.allowed||actionInFlight("chassis.move");$("stop").disabled=!control.allowed||actionInFlight("chassis.stop");$("control-status").textContent=control.reason+"；零速度不是硬件急停。";
-    const axes=Array.isArray(state.capabilities?.control?.axes)?state.capabilities.control.axes:[];for(const axis of ["vx","vy","wz"]){$(axis+"-field").classList.toggle("hidden",!axes.includes(axis));const limit=state.capabilities?.control?.limits?.[axis];if(C.finite(limit)){$(axis).min=-limit;$(axis).max=limit;}}
+    const axes=Array.isArray(state.capabilities?.control?.axes)?state.capabilities.control.axes:[];for(const axis of ["vx","vy","wz"]){$(axis+"-field").classList.toggle("hidden",!axes.includes(axis));const limit=state.capabilities?.control?.limits?.[axis];if(C.finite(limit)){$(axis).min=-limit;$(axis).max=limit;}else if(limit===null){$(axis).removeAttribute("min");$(axis).removeAttribute("max");}}
     window.VisionControls.render(state.connected,replayBusy);
     window.ModelWorkbench.render(state.connected);
     window.MissionStatus.render(state.connected);

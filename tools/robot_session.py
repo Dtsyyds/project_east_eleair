@@ -43,6 +43,9 @@ def arguments(argv=None):
     parser.add_argument('--camera-port', type=int, default=9003, help='仅供网关转发的相机后台端口')
     parser.add_argument('--robot-port', type=int, default=9002)
     parser.add_argument('--host', action='append', help='可重复指定访问地址；省略时同时支持网线 192.168.127.10 和无线 192.168.1.148')
+    parser.add_argument('--micro-obstacle-config', type=Path, help='启用 D405 微小障碍防护，指定验收后的探头几何文件')
+    parser.add_argument('--software-estop', action='store_true', help='启用 RDK 软件停车锁存，要求配套的主机驱动适配器')
+    parser.add_argument('--obstacle-review', action='store_true', help='启用障碍停车的人工处置流程（需要微小障碍配置）')
     parser.add_argument('--tracking-params', type=Path, help='使用现场现有 PID/置信度/超时配置，不自动覆盖')
     parser.add_argument('--data-root', type=Path, default=Path(os.environ.get('FIELD_DATA_ROOT', '/media/mcap_data')))
     parser.add_argument('--mcap-modules', default='all')
@@ -51,6 +54,8 @@ def arguments(argv=None):
     parser.add_argument('--plan', action='store_true')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args(argv)
+    if args.obstacle_review and not args.micro_obstacle_config:
+        parser.error('--obstacle-review requires --micro-obstacle-config')
     # 绑定仍为所有网卡，但 WebSocket Origin 必须同时允许两种网页访问地址。
     # 显式 --host 保留现场自定义能力，可重复添加多个；不使用通配符放开任意网站。
     args.hosts = list(dict.fromkeys(args.host or ['192.168.127.10', '192.168.1.148']))
@@ -73,16 +78,18 @@ def arguments(argv=None):
 
 def sourced(args, command):
     """ROS 进程使用相机依赖后再叠加新底盘接口，避免旧消息遮盖新接口。"""
+    stop_env = ('export DUCT_HOST_MOTION_STOP=1; '
+                'export PYTHONPATH="$3/src/duct_robot_web_bridge:${PYTHONPATH:-}"; ') if args.software_estop else ''
     script = ('set -e; source /opt/ros/humble/setup.bash; '
-              'source "$1/deploy/env.sh" "$2"; '
-              'source "$3/install/local_setup.bash"; shift 3; exec "$@"')
+              'source "$1/deploy/env.sh" "$2"; source "$3/install/local_setup.bash"; '
+              + stop_env + 'shift 3; exec "$@"')
     return ['bash', '-c', script, 'robot-session', str(ROOT), args.platform,
             str(args.chassis_workspace.resolve()), *command]
 
 
 def launch_plan(args, bridge_config):
     command = ['ros2', 'launch', 'duct_robot_bringup', 'hardware.launch.xml',
-               f'drive_mode:={args.drive_mode}', 'start_tracking:=true',
+               f'drive_mode:={args.drive_mode}', f'start_tracking:={str(args.micro_obstacle_config is None).lower()}',
                f'tracking_dry_run:={str(not args.real).lower()}', 'start_keyboard:=false',
                f'feedback_timeout_ms:={args.feedback_timeout_ms}', 'start_web_bridge:=true',
                'web_host:=127.0.0.1',
@@ -93,6 +100,14 @@ def launch_plan(args, bridge_config):
     if args.tracking_params:
         command.append(f'tracking_params_file:={args.tracking_params.resolve()}')
     plan = [('robot', sourced(args, command))]
+    if args.micro_obstacle_config:
+        params = (args.tracking_params or args.chassis_workspace /
+                  'install/duct_robot_tracking/share/duct_robot_tracking/config/weld_tracking.yaml')
+        plan.append(('guarded_tracker', sourced(args, ['python3', str(ROOT / 'tools/vision/run_guarded_tracker.py'),
+            '--config', str(args.micro_obstacle_config.resolve()),
+            *(['--review-state', str(ROOT/'.runtime'/args.platform/'obstacle_review.json')] if args.obstacle_review else []),
+            '--ros-args', '--params-file', str(params.resolve()),
+            '-p', f'drive_mode:={args.drive_mode}', '-p', f'dry_run:={str(not args.real).lower()}'])))
     if not args.no_camera:
         camera = ['bash', str(ROOT / 'apps/web_console/run.sh'), '--config',
                   str(Path(bridge_config).parent / 'camera.json')]
@@ -136,6 +151,8 @@ def bridge_config(args):
         'host': '127.0.0.1', 'port': args.robot_port,
         'drive_mode': args.drive_mode, 'enable_probe': args.drive_mode == 'tracked_2wd',
         'recording_root': '' if args.no_record else str(args.data_root.resolve() / 'robot_bags'),
+        'obstacle_review_enabled': args.obstacle_review,
+        **({'software_stop_directory': str(ROOT/'.runtime'/args.platform/'software-stop')} if args.software_estop else {}),
         'allowed_origins': list(dict.fromkeys(origins)),
     }}}
     # JSON 是 YAML 子集；无需依赖现场 Python 是否已安装 PyYAML。
@@ -160,11 +177,22 @@ def camera_config(args):
         value = data.get(section, {}).get(key)
         if isinstance(value, str) and value and not Path(value).is_absolute():
             data[section][key] = str(base / value)
+    if args.micro_obstacle_config:
+        data.setdefault('vision', {})['micro_obstacle_config'] = str(args.micro_obstacle_config.resolve())
+        for topic in ('/vision/d405_seam/micro_obstacle', '/vision/d405_seam/micro_obstacle/arbitration'):
+            if topic not in data['record_topics']:
+                data['record_topics'].append(topic)
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 def preflight(args):
     errors = []
+    if args.micro_obstacle_config:
+        check = subprocess.run(sourced(args, ['python3', '-c',
+            'from d405_seam_tracking.micro_obstacle import Geometry; import sys; Geometry.read(sys.argv[1])',
+            str(args.micro_obstacle_config.resolve())]), capture_output=True, text=True)
+        if check.returncode:
+            errors.append('未通过微小障碍几何校验：' + check.stderr[-500:])
     for relative in ('index.html', 'console.js', 'connection_config.js', 'robot_embed.js', 'slam_embed.js',
                      'robot/index.html', 'robot/robot.js', 'robot/robot.css'):
         if not (args.web_root / relative).is_file():
@@ -252,6 +280,7 @@ def stop_children(children, slam_children=(), camera_children=()):
 def main(argv=None):
     args = arguments(argv)
     print(f'底盘 ROS 工作区：{args.chassis_workspace.resolve()}', flush=True)
+    print('微小障碍防护：' + (str(args.micro_obstacle_config.resolve()) if args.micro_obstacle_config else '关闭'), flush=True)
     os.environ.update(ROS_DOMAIN_ID=str(args.domain), ROS_LOCALHOST_ONLY='0',
                       RMW_IMPLEMENTATION='rmw_fastrtps_cpp', FIELD_DATA_ROOT=str(args.data_root.resolve()),
                       INSPECTION_PLATFORM=args.platform)

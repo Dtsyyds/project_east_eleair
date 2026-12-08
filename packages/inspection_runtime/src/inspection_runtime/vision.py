@@ -28,6 +28,8 @@ def runtime_command(config, capture_only=False):
         return Path(config_path('d405/capture.yaml')), [sys.executable, str(project_root() / 'tools/vision/run_d405_capture.py')]
     vision = config.get('vision', {})
     python = vision.get('python')
+    if not python and vision.get('micro_obstacle_config'):
+        python = sys.executable  # The installed adapter may predate the optional guard.
     if python:
         interpreter = project_root() / python
         if not interpreter.is_file() or not os.access(interpreter, os.X_OK):
@@ -46,6 +48,8 @@ def runtime_command(config, capture_only=False):
             raise RuntimeError('巡迹模型权重缺失：' + str(checkpoint) + '；需要恢复原文件，SHA256=' + expected)
         if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != expected:
             raise RuntimeError('巡迹模型权重校验失败：' + str(checkpoint) + '；期望 SHA256=' + expected)
+    if vision.get('micro_obstacle_config'):
+        command.extend(['--micro-obstacle-config', str(config_path(vision['micro_obstacle_config']))])
     return cfg, command
 
 
@@ -110,6 +114,7 @@ class VisionController:
             if self.process and self.process.poll() is not None and self.state['status'] != 'stopped':
                 self.state.update(status='failed', message='巡迹进程已退出，请查看本次实验日志')
             value = copy.deepcopy(self.state)
+            value['micro_obstacle_configured'] = bool(self.config.get('vision', {}).get('micro_obstacle_config'))
             value['diagnostics_fresh'] = self.last_diagnostic > 0 and time.monotonic() - self.last_diagnostic < 3.
             return value
 
@@ -121,7 +126,8 @@ class VisionController:
             self.last_diagnostic = time.monotonic()
             self.state['diagnostics'] = data
             label = '原始图片采集 · Color + Depth' if self.state.get('capture_only') else self.config.get('vision', {}).get('label', 'Color + Depth')
-            self.state.update(status='running', algorithm_label=label, message=label + '运行中 · 不控制机器人')
+            mode = '微小障碍防护已启用' if data.get('micro_obstacle', {}).get('enabled') else '不控制机器人'
+            self.state.update(status='running', algorithm_label=label, message=label + '运行中 · ' + mode)
 
     def check_storage(self):
         s = self.storage()
@@ -183,14 +189,14 @@ class VisionController:
                     start_new_session=True)
             except Exception:
                 self.log.close(); self.state.update(status='failed', message='视觉巡迹启动失败'); raise
-        deadline = time.monotonic() + 12.
+        deadline = time.monotonic() + 30.
         while time.monotonic() < deadline:
             value = self.snapshot()
             if value['status'] == 'running': return value
             if value['status'] != 'starting': raise RuntimeError(value['message'])
             time.sleep(.05)
         self.stop()
-        with self.lock: self.state.update(status='failed', message='巡迹节点启动超时，已结束本次进程')
+        with self.lock: self.state.update(status='failed', message=f'30 秒内未收到本次巡迹节点诊断，已结束进程。日志：{self.session / "node.log"}')
         raise RuntimeError(self.state['message'])
 
     def stop(self):

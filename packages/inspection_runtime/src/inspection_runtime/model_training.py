@@ -39,8 +39,9 @@ def run(out):
     for path, key in [('dataset/index.json', 'dataset_sha256'), ('encoder.safetensors', 'encoder_sha256')]:
         if digest(out / path) != request[key]: raise ValueError('frozen_input_changed:' + path)
     write_json(out / 'status.json', {'status': 'running', 'phase': 'training'})
+    split_group = request.get('split_group', 'capture_segment')
     weight = train(out / 'dataset/index.json', out / 'model', epochs=request['epochs'], size=(192, 256), seed=20261102,
-                   rgb=True, encoder_weights_path=out / 'encoder.safetensors', split_group='capture_segment',
+                   rgb=True, encoder_weights_path=out / 'encoder.safetensors', split_group=split_group,
                    ignore_boundary_pixels=2, freeze_encoder_epochs=4, learning_rate=3e-4,
                    encoder_learning_rate=3e-5, horizontal_shift_fraction=.1, log_progress=True)
     base = load_config(out / 'baseline.yaml')
@@ -71,7 +72,7 @@ def run(out):
     verification = {'schema': 'model_verification_v1', 'base_sha256': request['base_sha256'],
                     'model_sha256': digest(weight), 'config_sha256': digest(out / 'candidate.yaml'),
                     'request_sha256': digest(out / 'request.json'), 'reports': reports, 'blocking_reasons': reasons,
-                    'runtime_mode': request.get('runtime_mode', 'a'), 'field_validated': False, 'scope': 'explicit capture-group held-out snapshots; no independent field accuracy claim'}
+                    'runtime_mode': request.get('runtime_mode', 'a'), 'field_validated': False, 'scope': ('random sample holdout within dataset' if split_group == 'sha256' else 'explicit capture-group holdout')}
     write_json(out / 'verification.json', verification)
     write_json(out / 'status.json', {'status': 'completed', 'eligible': not reasons, 'blocking_reasons': reasons,
                                      'model_sha256': digest(weight), 'verification_sha256': digest(out / 'verification.json')})

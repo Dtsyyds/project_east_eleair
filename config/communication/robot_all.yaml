@@ -1,6 +1,6 @@
 # 底盘整合入口默认：三相机、MID360/IMU、涡流，同时保留 D405 候选循迹。
 # 雷达沿用已安装驱动的 MID360_config.json；涡流必须有稳定 /dev/eddy 别名。
-# EMAT 保持按需测厚；确认实际串口后配置，禁止猜测 CH340 设备身份。
+# 扩展口 1 为涡流 /dev/eddy，口 2 为测厚 /dev/emat，口 3 为底盘 /dev/duct_USB。
 ros_domain_id: 77
 http_port: 8080
 websocket_port: 9001
@@ -12,8 +12,6 @@ collection_profile:
 required_topics:
 - /d405/camera/color/image_raw
 - /d405/camera/depth/image_rect_raw
-- /d405/camera/infra1/image_rect_raw
-- /d405/camera/infra2/image_rect_raw
 - /camera/front/image_raw
 - /camera/fisheye/image_raw
 - /livox/lidar
@@ -29,13 +27,7 @@ record_topics:
 - /d405/camera/color/camera_info
 - /d405/camera/depth/image_rect_raw
 - /d405/camera/depth/camera_info
-- /d405/camera/infra1/image_rect_raw
-- /d405/camera/infra1/camera_info
-- /d405/camera/infra2/image_rect_raw
-- /d405/camera/infra2/camera_info
 - /d405/camera/extrinsics/depth_to_color
-- /d405/camera/extrinsics/depth_to_infra1
-- /d405/camera/extrinsics/depth_to_infra2
 - /vision/d405_seam/result
 - /vision/d405_seam/path_3d
 - /vision/d405_seam/diagnostics
@@ -75,8 +67,9 @@ hardware:
   start_eddy: true
   start_sync: false
   d405_serial_number: "260322276866,352122271190,261922274549"
-  d405_rgb_profile: 640x480x15
-  d405_depth_profile: 640x480x15
+  d405_enable_infra: false
+  d405_rgb_profile: 640x360x30
+  d405_depth_profile: 640x360x30
   mindvision_resolution_index: 3
   mindvision_width: 1920
   mindvision_height: 1200

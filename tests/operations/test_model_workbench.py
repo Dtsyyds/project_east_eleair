@@ -87,6 +87,29 @@ def test_selection_and_verified_rollback_preserve_stable_config(workbench):
     assert w.base.read_bytes()==before
 
 
+def test_quality_override_requires_confirmation_and_preserves_names(workbench):
+    w = workbench
+    out = make_candidate(w)
+    (out / 'request.json').write_text(json.dumps({'display_name': '薄板直缝 第2版'}))
+    reasons = ['covered_fraction_regressed_or_missing']
+    report = json.loads((out / 'verification.json').read_text())
+    (out / 'verification.json').write_text(json.dumps(dict(report, blocking_reasons=reasons)))
+    status = dict(status='completed', eligible=False, blocking_reasons=reasons,
+                  verification_sha256=digest(out / 'verification.json'))
+    (out / 'status.json').write_text(json.dumps(status))
+    listing = w.execute('model.list', {})
+    assert listing['jobs'][0]['display_name'] == '薄板直缝 第2版'
+    selection = dict(job_id='candidate', expected_active_sha256=listing['configured_model_sha256'])
+    with pytest.raises(ValueError, match='not_eligible'):
+        w.activate(selection)
+    w.activate(dict(selection, confirm_quality_override=True))
+    active = w.snapshot()['active']
+    assert active['quality_override'] and active['blocking_reasons'] == reasons
+    assert w.execute('model.list', {})['configured_model_name'] == '薄板直缝 第2版'
+    w.rollback({'expected_active_sha256': active['model_sha256']})
+    assert w.execute('model.list', {})['configured_model_name'] == listing['configured_model_name']
+
+
 def test_tampered_candidate_and_baseline_rejected(workbench):
     w=workbench;out=make_candidate(w);(out/'model/checkpoint.pt').write_bytes(b'tampered')
     with pytest.raises(ValueError,match='candidate_changed'): w.activate({'job_id':'candidate'})
@@ -157,3 +180,40 @@ def test_original_image_chunking_preserves_existing_wire_limit(workbench, monkey
     assert base64.b64decode(''.join(chunks))==png.tobytes()
     with pytest.raises(ValueError,match='image_changed'):
         workbench.sample(dict(p,part=1,raw_sha256='wrong',source_sha256=first['source_sha256']))
+
+
+def test_random_training_snapshot_uses_existing_single_group_labels(workbench, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+    from inspection_runtime.model_workbench import assign_random_splits
+    from d405_seam_tracking.learning import training_split_status
+
+    w = workbench
+    root, index = w.source('VISION-fixture')
+    index['synthetic'] = False  # Exercise the production snapshot path with a stub worker.
+    for i in range(1, 20):
+        index['samples'].append(save_sample(root, synthetic_frame(sequence=i), str(i), 'same-session'))
+    index['samples'].append(dict(index['samples'][0]))
+    (root / 'index.json').write_text(json.dumps(index))
+    label = label_request(w)
+    for number, record in enumerate(index['samples']):
+        result = w.label(dict(label, number=number, raw_sha256=record['sha256']))
+        label['revision'] = result['revision']
+
+    w.options.update(python=sys.executable, encoder=str(w.base), encoder_sha256=digest(w.base))
+    worker = Mock()
+    worker.poll.return_value = 0
+    monkeypatch.setattr('subprocess.Popen', lambda *args, **kwargs: worker)
+    job = w.train({'dataset': 'VISION-fixture', 'split_group': 'sha256'})
+    out = w.root / 'jobs' / job['job_id']
+    records = json.loads((out / 'dataset/index.json').read_text())['samples']
+    request = json.loads((out / 'request.json').read_text())
+    assert training_split_status(records, request['split_group'])['group_count'] == 20
+    assert {row['capture_segment'] for row in records} == {'physical-A'}
+    assert sorted([r['split'] for r in records[:-1]]) == sorted(['train'] * 14 + ['val'] * 3 + ['test'] * 3)
+    assert records[0]['split'] == records[-1]['split']
+    repeated = copy.deepcopy(index['samples'])
+    assign_random_splits(repeated, request['source_sha256'])
+    assert [r['split'] for r in repeated] == [r['split'] for r in records]
+    with pytest.raises(ValueError, match='three_distinct_samples_required'):
+        assign_random_splits(records[:2], request['source_sha256'])

@@ -3,7 +3,7 @@
 # mid360  -> MID360_config.json
 # mid360s -> MID360s_config.json
 # 设备 IP、主机 IP 和端口仍在各自 JSON 中配置。
-lidar_model: mid360s
+lidar_model: mid360
 
 driver_parameters:
   # 1：Livox CustomMsg ； 0：PointCloud2 

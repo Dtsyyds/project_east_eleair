@@ -12,12 +12,12 @@
 <script defer="" src="console_core.js"></script>
 <script defer="" src="replay.js"></script>
 <script defer="" src="camera_tuning.js"></script>
-<script defer="" src="model_workbench.js?v=20261117-availability"></script>
+<script defer="" src="model_workbench.js?v=20261130-model-selection"></script>
 <script defer src="mission_status.js?v=tank-mission-c-v1"></script>
 <script defer="" src="vision.js?v=20261109-capture"></script>
 <script defer="" src="vehicle_model.js?v=20261109-r6-full-restored"></script>
 <script defer="" src="lidar_preview.js?v=20261109-r6-full-restored"></script>
-<script defer="" src="console.js?v=20261126-eddy9"></script>
+<script defer="" src="console.js?v=20261130-labels"></script>
 </head>
 <body><svg aria-hidden="true" class="icon-sprite" xmlns="http://www.w3.org/2000/svg"><symbol id="icon-brand" viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"></path><path d="m7.5 4.5 9 5v5"></path></symbol><symbol id="icon-monitor" viewBox="0 0 24 24"><rect height="13" rx="2" width="18" x="3" y="4"></rect><path d="M8 21h8m-4-4v4M6 11h3l2-4 3 7 2-3h2"></path></symbol><symbol id="icon-record" viewBox="0 0 24 24"><rect height="18" rx="2" width="16" x="4" y="3"></rect><path d="M8 7h8M8 11h5M8 15h3"></path><circle cx="16" cy="16" r="2"></circle></symbol><symbol id="icon-play" viewBox="0 0 24 24"><rect height="16" rx="2" width="18" x="3" y="4"></rect><path d="m10 8 6 4-6 4z"></path></symbol><symbol id="icon-events" viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4M8 9h5M8 13h3M8 17h8"></path><circle cx="18" cy="6" r="3"></circle></symbol><symbol id="icon-devices" viewBox="0 0 24 24"><rect height="10" rx="2" width="10" x="7" y="7"></rect><path d="M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4"></path><path d="M10 10h4v4h-4z"></path></symbol><symbol id="icon-camera" viewBox="0 0 24 24"><rect height="15" rx="2" width="18" x="3" y="5"></rect><circle cx="12" cy="12" r="4"></circle><path d="M8 5V3h8v2"></path></symbol><symbol id="icon-stop" viewBox="0 0 24 24"><rect height="12" rx="1" width="12" x="6" y="6"></rect></symbol><symbol id="icon-measure" viewBox="0 0 24 24"><path d="M4 8v8m16-8v8M4 12h16m-4-3 4 3-4 3M8 9l-4 3 4 3"></path></symbol></svg><a class="skip-link" href="#workspace">跳转至工作区</a>
 <div class="shell"><aside class="sidebar"><div class="product-mark"><svg aria-hidden="true" class="icon"><use href="#icon-brand"></use></svg><div><strong>EAST ELEAIR</strong><span>工业智能巡检平台</span></div></div><div class="nav-caption">工作空间</div><nav aria-label="主视图">
@@ -53,12 +53,13 @@
 <div class="toolbar"><button id="model-prev" data-model-action="sample">上一张</button><span id="model-position"></span><button id="model-next" data-model-action="sample">下一张</button><select id="model-side"><option value="left_xy">标左边界</option><option value="right_xy">标右边界</option></select><button id="model-undo">撤销当前侧点</button><button id="model-clear">清空草稿</button></div>
 <canvas id="model-canvas" style="width:100%;max-width:960px;height:auto;touch-action:none;background:#111" aria-label="原图焊缝边界标注"></canvas>
 <p>每侧至少 6 点，按原图纵向标注；未保存草稿切换图片时会提示。无焊缝图片可作为负样本。</p>
-<div class="toolbar"><label><input id="model-negative" type="checkbox">人工确认无目标焊缝</label><label>标注人 <input id="model-author" maxlength="80"></label><label>物理样件/场景组 <input id="model-group" maxlength="96" placeholder="plate01_viewA"></label><label>用途 <select id="model-split"><option value="train">训练</option><option value="val">验证</option><option value="test">留出测试</option></select></label><button id="model-save" data-model-action="label">保存人工标注</button></div>
-<p>同一物理样件或相邻视角使用同一组，组不能跨集合。完整标注且同时具有训练、验证、测试组后才可训练。替换要求测试集中包含有焊缝和无焊缝样本，且相对原模型覆盖、召回、误差、误报均不退化；通过不代表实机验收。</p>
-<div class="toolbar"><label>训练轮数 <input id="model-epochs" type="number" min="1" max="100" value="24"></label><button id="model-train" data-model-action="train">开始离线训练与评估</button><button id="model-cancel" data-model-action="cancel">停止当前训练</button></div>
+<div class="toolbar"><label><input id="model-negative" type="checkbox">人工确认无目标焊缝</label><label>标注人 <input id="model-author" maxlength="80"></label><label>物理样件/场景组（整组共用） <input id="model-group" maxlength="96" placeholder="必填，例如 样件01 视角A"></label><button id="model-save" data-model-action="label">保存人工标注</button></div>
+<p id="model-message" role="status"></p>
+<p>场景组填写一次即可。全部图片保存后，系统按样本随机划分约 70% 训练、15% 验证、15% 留出测试。测试结果反映本数据集内的表现。替换要求测试集中包含有焊缝和无焊缝样本，且相对原模型覆盖、召回、误差、误报均不退化；通过不代表实机验收。</p>
+<div class="toolbar"><label>模型名称 <input id="model-name" maxlength="80" placeholder="例如：薄板直缝 第2版（可选）"></label><label>训练轮数 <input id="model-epochs" type="number" min="1" max="100" value="24"></label><button id="model-train" data-model-action="train">开始离线训练与评估</button><button id="model-cancel" data-model-action="cancel">停止当前训练</button></div>
 <p id="model-job-status" role="status"></p><select id="model-job" aria-label="候选任务"></select>
-<div class="toolbar"><button id="model-activate" data-model-action="activate">替换为所选合格模型</button><button id="model-rollback" data-model-action="rollback">回退上一模型</button></div>
-<p id="model-current"></p><p id="model-message" role="status">模型工作台默认关闭，等待服务能力。</p>
+<div class="toolbar"><button id="model-activate" data-model-action="activate">替换为所选模型</button><button id="model-rollback" data-model-action="rollback">回退上一模型</button></div>
+<p id="model-current"></p>
 <p>替换只改变下次人工启动视觉时的加载版本，不启动识别或底盘。训练使用现有独立环境，缺少依赖时明确失败，不自动安装。</p>
 </section></section>
 <section aria-labelledby="title-realtime" class="view active" id="view-realtime"><div class="page-heading"><div><h2 id="title-realtime">实时巡检</h2></div></div><div class="monitor-layout"><div class="camera-grid preview-grid">

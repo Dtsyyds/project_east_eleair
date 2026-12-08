@@ -273,7 +273,17 @@ def main(argv=None):
                     failures = 0
             state = 'stopping' if stopping else 'recovering'
             publish(True)
-            stop_child(process, spin)
+            try:
+                stop_child(process, spin)
+            except RuntimeError:
+                # USB descriptor reads can block in the kernel beyond SIGKILL.
+                # Keep ownership and wait for this exact child before retrying.
+                state, reason = 'recovering', 'waiting_for_driver_exit'
+                publish(True)
+                while process.poll() is None and not stopping:
+                    spin()
+                if stopping:
+                    break
             process = None
             if stopping:
                 break

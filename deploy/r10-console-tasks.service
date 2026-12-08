@@ -1,0 +1,11 @@
+[Unit]
+Description=R10 console task stop and recording management
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /media/mcap_data/project_east_eleair_refactor/tools/console_admin.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

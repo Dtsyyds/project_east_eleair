@@ -7,6 +7,8 @@
 #include <cstring>
 #include <vector>
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <termios.h>
@@ -22,6 +24,36 @@ constexpr uint8_t ADC_TAIL0 = 0x7E;
 constexpr uint8_t ADC_TAIL1 = 0xFE;
 constexpr uint8_t CMD_HEAD = 0xAA;
 constexpr uint8_t CMD_TAIL = 0x55;
+
+constexpr uint16_t UDP_PORT = 8080;
+constexpr auto response_timeout = std::chrono::seconds(1);
+constexpr auto partial_frame_timeout = std::chrono::milliseconds(250);
+
+uint8_t success_reply(uint8_t cmd)
+{
+  switch (cmd) {
+    case EddyDriver::CMD_SET_AMPLITUDE: return EddyDriver::RESP_SET_AMPLITUDE;
+    case EddyDriver::CMD_SET_FREQUENCY: return EddyDriver::RESP_SET_FREQUENCY;
+    case EddyDriver::CMD_QUERY_AMPLITUDE:
+    case EddyDriver::CMD_QUERY_FREQUENCY: return cmd;
+    case EddyDriver::CMD_DDS_SELF_TEST: return EddyDriver::RESP_DDS_SELF_TEST;
+    default: return 0;
+  }
+}
+
+bool valid_control_frame(const uint8_t * data)
+{
+  if (data[0] != CMD_HEAD || data[6] != CMD_TAIL) return false;
+  switch (data[1]) {
+    case EddyDriver::RESP_SET_AMPLITUDE:
+    case EddyDriver::RESP_SET_FREQUENCY:
+    case EddyDriver::CMD_QUERY_AMPLITUDE:
+    case EddyDriver::CMD_QUERY_FREQUENCY: return true;
+    case EddyDriver::RESP_DDS_SELF_TEST: return true;
+    case EddyDriver::RESP_ERROR: return success_reply(data[2]) != 0;
+    default: return false;
+  }
+}
 
 uint64_t system_time_now_ns()
 {
@@ -47,12 +79,46 @@ bool EddyDriver::connect(
     return true;
   }
 
-  queue_capacity_ = std::max<std::size_t>(1, queue_capacity);
+  disconnect();
+  udp_ = false;
+  if (!open_serial(device, baud)) return false;
+  start_receiver(queue_capacity);
+  return true;
+}
 
-  if (!open_serial(device, baud)) {
+bool EddyDriver::connect_udp(const std::string & host_ip, const std::string & device_ip,
+                             std::size_t queue_capacity)
+{
+  if (is_connected()) return true;
+  disconnect();
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_port = htons(UDP_PORT);
+  if (inet_pton(AF_INET, host_ip.c_str(), &local.sin_addr) != 1 ||
+      inet_pton(AF_INET, device_ip.c_str(), &device_ip_) != 1) return false;
+  fd_ = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (fd_ < 0) return false;
+  if (bind(fd_, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0) {
+    std::perror("[EDDY] bind UDP");
+    disconnect();
     return false;
   }
+  udp_ = true;
+  start_receiver(queue_capacity);
+  return true;
+}
 
+void EddyDriver::start_receiver(std::size_t queue_capacity)
+{
+  queue_capacity_ = std::max<std::size_t>(1, queue_capacity);
+  {
+    std::lock_guard<std::mutex> lock(status_mutex_);
+    latest_status_ = {};
+    has_status_ = false;
+    pending_command_ = 0;
+  }
+  current_amplitude_.store(0);
+  current_frequency_.store(0);
   {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     frame_queue_.clear();
@@ -64,30 +130,30 @@ bool EddyDriver::connect(
 
   running_.store(true);
   receive_thread_ = std::thread(&EddyDriver::receive_loop, this);
-
-  return true;
 }
 
 void EddyDriver::disconnect()
 {
   running_.store(false);
   frame_cv_.notify_all();
+  status_cv_.notify_all();
 
   if (receive_thread_.joinable()) {
     receive_thread_.join();
   }
 
-  close_serial();
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
 }
 
 bool EddyDriver::is_connected() const
 {
-  return fd_ >= 0;
+  return running_.load();
 }
 
 bool EddyDriver::open_serial(const std::string & device, int baud)
 {
-  fd_ = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NDELAY);
+  fd_ = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if (fd_ < 0) {
     std::fprintf(
       stderr, "[EDDY] Failed to open %s: %s\n",
@@ -98,14 +164,16 @@ bool EddyDriver::open_serial(const std::string & device, int baud)
   const int flags = fcntl(fd_, F_GETFL);
   if (flags < 0 || fcntl(fd_, F_SETFL, flags | O_NONBLOCK) < 0) {
     std::fprintf(stderr, "[EDDY] Failed to set non-blocking mode: %s\n", std::strerror(errno));
-    close_serial();
+    ::close(fd_);
+    fd_ = -1;
     return false;
   }
 
   struct termios options {};
   if (tcgetattr(fd_, &options) != 0) {
     std::fprintf(stderr, "[EDDY] tcgetattr failed: %s\n", std::strerror(errno));
-    close_serial();
+    ::close(fd_);
+    fd_ = -1;
     return false;
   }
 
@@ -117,15 +185,18 @@ bool EddyDriver::open_serial(const std::string & device, int baud)
     baud_const = B4000000;
 #else
     std::fprintf(stderr, "[EDDY] This platform does not define B4000000.\n");
-    close_serial();
+    ::close(fd_);
+    fd_ = -1;
     return false;
 #endif
   } else {
     std::fprintf(stderr, "[EDDY] Unsupported baud rate: %d\n", baud);
-    close_serial();
+    ::close(fd_);
+    fd_ = -1;
     return false;
   }
 
+  cfmakeraw(&options);
   cfsetispeed(&options, baud_const);
   cfsetospeed(&options, baud_const);
 
@@ -146,7 +217,8 @@ bool EddyDriver::open_serial(const std::string & device, int baud)
 
   if (tcsetattr(fd_, TCSANOW, &options) != 0) {
     std::fprintf(stderr, "[EDDY] tcsetattr failed: %s\n", std::strerror(errno));
-    close_serial();
+    ::close(fd_);
+    fd_ = -1;
     return false;
   }
 
@@ -155,35 +227,55 @@ bool EddyDriver::open_serial(const std::string & device, int baud)
   return true;
 }
 
-void EddyDriver::close_serial()
-{
-  if (fd_ >= 0) {
-    ::close(fd_);
-    fd_ = -1;
-    std::printf("[EDDY] Serial closed\n");
-  }
-}
-
 void EddyDriver::receive_loop()
 {
   std::vector<uint8_t> raw_buf;
-  raw_buf.reserve(8192);
-
   uint8_t buffer[4096];
+  raw_buf.reserve(sizeof(buffer) + kAdcFrameSize);
+  std::chrono::steady_clock::time_point partial_since{};
 
   while (running_.load()) {
-    const ssize_t bytes_read = ::read(fd_, buffer, sizeof(buffer));
-
-    if (bytes_read > 0) {
-      raw_buf.insert(raw_buf.end(), buffer, buffer + bytes_read);
+    pollfd input{fd_, POLLIN, 0};
+    const int ready = ::poll(&input, 1, 50);
+    if (ready < 0 && errno == EINTR) continue;
+    if (ready < 0 || (input.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+    const auto now = std::chrono::steady_clock::now();
+    if (!raw_buf.empty() && now - partial_since >= partial_frame_timeout) {
+      raw_buf.erase(raw_buf.begin());
       parse_stream(raw_buf);
-    } else {
-      if (bytes_read < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-        std::fprintf(stderr, "[EDDY] Serial read error: %s\n", std::strerror(errno));
+      partial_since = now;
+    }
+    if (ready == 0) continue;
+    if (udp_) {
+      sockaddr_in sender{};
+      socklen_t len = sizeof(sender);
+      const auto size = ::recvfrom(fd_, buffer, sizeof(buffer), MSG_TRUNC,
+                                   reinterpret_cast<sockaddr *>(&sender), &len);
+      if (size < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        break;
       }
-      usleep(100);
+      if (sender.sin_addr.s_addr != device_ip_) continue;
+      if (size == static_cast<ssize_t>(kAdcFrameSize)) parse_adc_frame(buffer, size);
+      if (size == static_cast<ssize_t>(kCmdFrameSize) && valid_control_frame(buffer)) {
+        parse_status_frame(buffer);
+      }
+    } else {
+      const auto size = ::read(fd_, buffer, sizeof(buffer));
+      if (size < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+      if (size <= 0) break;
+      const auto buffered = raw_buf.size();
+      // parse_stream leaves at most 323 bytes of a partial frame.
+      raw_buf.insert(raw_buf.end(), buffer, buffer + size);
+      parse_stream(raw_buf);
+      if (!buffered || raw_buf.size() != buffered + static_cast<std::size_t>(size)) {
+        partial_since = now;
+      }
     }
   }
+  running_.store(false);
+  status_cv_.notify_all();
+  frame_cv_.notify_all();
 }
 
 void EddyDriver::parse_stream(std::vector<uint8_t> & raw_buf)
@@ -218,7 +310,7 @@ void EddyDriver::parse_stream(std::vector<uint8_t> & raw_buf)
       if (raw_buf.size() < kCmdFrameSize) {
         return;
       }
-      if (raw_buf[kCmdFrameSize - 1] != CMD_TAIL) {
+      if (!valid_control_frame(raw_buf.data())) {
         raw_buf.erase(raw_buf.begin());
         continue;
       }
@@ -264,18 +356,18 @@ void EddyDriver::parse_status_frame(const uint8_t * data)
 {
   StatusFrame status{};
   status.cmd = data[1];
-  status.value =
-    static_cast<uint32_t>(data[2]) |
-    (static_cast<uint32_t>(data[3]) << 8) |
-    (static_cast<uint32_t>(data[4]) << 16) |
-    (static_cast<uint32_t>(data[5]) << 24);
-
   if (status.cmd == RESP_ERROR) {
     status.is_error = true;
     status.failed_command = data[2];
     status.error_stage = data[3];
     status.hal_status = data[4];
     status.detail = data[5];
+  } else {
+    status.value =
+      static_cast<uint32_t>(data[2]) |
+      (static_cast<uint32_t>(data[3]) << 8) |
+      (static_cast<uint32_t>(data[4]) << 16) |
+      (static_cast<uint32_t>(data[5]) << 24);
   }
 
   set_status(status);
@@ -317,12 +409,14 @@ bool EddyDriver::wait_for_frame(AdcFrame & frame, int timeout_ms)
   return true;
 }
 
-bool EddyDriver::send_command(uint8_t cmd, uint32_t value)
+bool EddyDriver::send_command(uint8_t cmd, uint32_t value, StatusFrame * reply)
 {
-  if (!is_connected()) {
-    return false;
-  }
-
+  std::lock_guard<std::mutex> tx_lock(tx_mutex_);
+  if (reply) *reply = {};
+  if (!is_connected() || !success_reply(cmd)) return false;
+  if (cmd == CMD_SET_AMPLITUDE && (value < kMinAmplitude || value > kMaxAmplitude)) return false;
+  if (cmd == CMD_SET_FREQUENCY) value = std::min(value, kMaxFrequency);
+  if (cmd != CMD_SET_AMPLITUDE && cmd != CMD_SET_FREQUENCY) value = 0;
   uint8_t packet[kCmdFrameSize]{};
   packet[0] = CMD_HEAD;
   packet[1] = cmd;
@@ -332,36 +426,52 @@ bool EddyDriver::send_command(uint8_t cmd, uint32_t value)
   packet[5] = static_cast<uint8_t>((value >> 24U) & 0xFFU);
   packet[6] = CMD_TAIL;
 
-  std::lock_guard<std::mutex> lock(tx_mutex_);
-  std::size_t bytes_written = 0;
-  while (bytes_written < sizeof(packet)) {
-    const ssize_t n = ::write(fd_, packet + bytes_written, sizeof(packet) - bytes_written);
-    if (n > 0) {
-      bytes_written += static_cast<std::size_t>(n);
-      continue;
-    }
-
-    if (n < 0 && errno == EINTR) {
-      continue;
-    }
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      pollfd writable{};
-      writable.fd = fd_;
-      writable.events = POLLOUT;
-      if (::poll(&writable, 1, 1000) > 0) {
-        continue;
+  std::unique_lock<std::mutex> state(status_mutex_);
+  pending_command_ = cmd;
+  bool sent = false;
+  if (udp_) {
+    sockaddr_in target{};
+    target.sin_family = AF_INET;
+    target.sin_port = htons(UDP_PORT);
+    target.sin_addr.s_addr = device_ip_;
+    sent = ::sendto(fd_, packet, sizeof(packet), 0, reinterpret_cast<sockaddr *>(&target),
+                    sizeof(target)) == static_cast<ssize_t>(sizeof(packet));
+  } else {
+    std::size_t offset = 0;
+    const auto deadline = std::chrono::steady_clock::now() + response_timeout;
+    while (offset < sizeof(packet) && std::chrono::steady_clock::now() < deadline) {
+      const auto n = ::write(fd_, packet + offset, sizeof(packet) - offset);
+      if (n > 0) { offset += static_cast<std::size_t>(n); continue; }
+      if (n < 0 && errno == EINTR) continue;
+      if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        pollfd out{fd_, POLLOUT, 0};
+        if (::poll(&out, 1, 50) >= 0) continue;
       }
+      break;
     }
-
-    std::fprintf(stderr, "[EDDY] Command write failed: %s\n", std::strerror(errno));
+    sent = offset == sizeof(packet);
+  }
+  if (sent) {
+    status_cv_.wait_for(state, response_timeout, [this] {
+      return pending_command_ == 0 || !running_.load();
+    });
+  }
+  if (pending_command_ != 0) {
+    pending_command_ = 0;
+    has_status_ = false;
     return false;
   }
-
-  return true;
+  if (reply) *reply = latest_status_;
+  return !latest_status_.is_error;
 }
 
 void EddyDriver::set_status(const StatusFrame & status)
 {
+  std::lock_guard<std::mutex> lock(status_mutex_);
+  if (!pending_command_) return;
+  if (status.cmd == RESP_DDS_SELF_TEST && status.value != 1) return;
+  if (status.is_error ? status.failed_command != pending_command_ :
+      status.cmd != success_reply(pending_command_)) return;
   if (!status.is_error) {
     if (status.cmd == RESP_SET_AMPLITUDE || status.cmd == CMD_QUERY_AMPLITUDE) {
       current_amplitude_.store(status.value);
@@ -370,8 +480,9 @@ void EddyDriver::set_status(const StatusFrame & status)
     }
   }
 
-  std::lock_guard<std::mutex> lock(status_mutex_);
   latest_status_ = status;
+  pending_command_ = 0;
+  status_cv_.notify_all();
   has_status_ = true;
 }
 

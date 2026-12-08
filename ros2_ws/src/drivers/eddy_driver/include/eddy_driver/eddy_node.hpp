@@ -28,7 +28,8 @@ private:
   void query_settings();
 
   void command_callback(const eddy_driver::msg::EddyCommand::SharedPtr msg);
-  bool validate_command(uint8_t command, uint32_t value) const;
+  void execute_command(uint8_t command, uint32_t value, bool from_operator);
+  uint8_t next_query_{EddyDriver::CMD_QUERY_AMPLITUDE};
 
   EddyDriver driver_;
 

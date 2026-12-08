@@ -1,0 +1,33 @@
+# Commissioning template for system_websocket/run_robot.sh --micro-obstacle-config FILE.
+# The usual launch has no guard. Fill a separate measured profile and set provenance
+# to accepted after surveying the mounted camera and the selected probe pose.
+# R (row-major), t map optical coordinates to the work point: p_probe_mm = R p_depth_mm + t.
+# Pin the rectified P intrinsics fingerprint and verify acquisition stamps share the ROS clock.
+# Working range is optical Z. Clearance is nominal tip-to-plate normal distance.
+# Stop distance is the forward request threshold measured from the work point.
+# Observation and arbitration topics are /vision/d405_seam/micro_obstacle and its /arbitration child.
+# An unknown observation holds a previous obstacle. Otherwise unknown inhibits automatic tracking;
+# a fresh clear permits explicit manual re-enable. RC/manual ownership uses the original arbiter.
+version: pending
+provenance: unmeasured
+calibration_id: null
+expected_intrinsics_sha256: null
+# Distances in mm. Probe origin is the front work point, X forward, Y left, Z up.
+source_clock: ros
+depth_frame: camera_depth_optical_frame
+probe_frame: probe_workpoint
+depth_to_probe_rotation: null
+depth_to_probe_translation_mm: null
+observe_forward_mm: null
+half_width_mm: null
+camera_working_distance_mm: null
+probe_clearance_mm: null
+stop_distance_mm: null
+height_threshold_mm: null
+grid_mm: null
+reference_band_mm: null
+max_candidate_span_mm: null
+surface_tolerance_mm: null
+max_background_relief_mm: null
+max_age_ms: null
+min_valid_ratio: null

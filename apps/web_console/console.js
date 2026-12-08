@@ -130,7 +130,7 @@
     if (!gate.allowed) {notice(gate.reason);return null;}
     if (SIDE_EFFECTS.has(action) && actionInFlight(action)) {notice("该操作已有请求在处理或结果未知，未重复发送。");return null;}
     const id = requestId();
-    const payload = {action, request_id:id, client_id:clientId, parameters:C.redact(parameters)};
+    const payload = {action, request_id:id, client_id:clientId, parameters:action.startsWith("model.") ? parameters : C.redact(parameters)};
     if (options.token) payload.token = options.token;
     if (!sendEnvelope(gate.spec.msg_type, payload, "发送操作 " + action + " request_id=" + id)) return null;
     if(action==="emat.measure") state.measurement=record({status:"running",message:"正在测厚…",progress_percent:0,request_id:id,source:parameters.source});

@@ -9,6 +9,7 @@
 #include <std_msgs/msg/float64_multi_array.hpp>
 #include <eddy_driver/msg/eddy_frame.hpp>
 #include <eddy_driver/msg/eddy_channel_mean.hpp>
+#include <eddy_driver/msg/eddy_status.hpp>
 #include <inspection_interfaces/msg/ultrasound_frame.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -58,6 +59,8 @@ struct TankInspectionRobot::Impl {
     Clock::time_point last_move{},next_video{},next_eddy{},next_status{};
     uint64_t last_eddy_raw=0,last_eddy_mean=0,eddy_drops=0;
     uint64_t watchdog_stops=0;
+    eddy_driver::msg::EddyStatus::ConstSharedPtr eddy_status;
+    Clock::time_point eddy_status_arrival{};
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr operation_pub;
     std::deque<std::string> operation_events;
     Json::Value operation_status;
@@ -104,6 +107,31 @@ struct TankInspectionRobot::Impl {
             r["timestamp_source"]=name=="chassis"?"host_monotonic_receipt":"message_header";
             if(name=="chassis")r["stamp_ns"]=Json::Value();
             r["evidence"]="ros_data_liveness_only";r["hardware_revalidated"]=false;
+        }
+        if (eddy_status && std::chrono::duration<double>(Clock::now()-eddy_status_arrival).count() <= timeout) {
+            auto& eddy = out["eddy_current"];
+            auto& protocol = eddy["protocol"];
+            const auto& s = *eddy_status;
+            protocol["open"] = s.connected;
+            protocol["replied"] = s.connected && s.has_status;
+            protocol["sample_frames"] = Json::UInt64(s.received_frames);
+            if (s.connected && s.has_status) {
+                eddy["connection_state"] = "connected";
+                protocol["reply"] = s.last_status_cmd;
+                if (s.last_status_is_error) {
+                    protocol["request"] = s.error_command;
+                    protocol["stage"] = s.error_stage;
+                    protocol["status"] = s.error_hal_status;
+                    protocol["detail"] = s.error_detail;
+                    if (eddy["result"].asString() != "yes") {
+                        eddy["status"] = "failed";
+                        eddy["error_code"] = "EDDY_E0";
+                        eddy["reason"] = "eddy_register_error";
+                    }
+                } else {
+                    protocol["value"] = s.last_status_value;
+                }
+            }
         }
         return out;
     }
@@ -168,6 +196,16 @@ void TankInspectionRobot::init(rclcpp::Node* node) {
     // Separate journals prevent native raw/mean sharing one stamp being called a duplicate.
     d.states["eddy_raw"].topic=raw;d.states["eddy_raw"].type="eddy_driver/msg/EddyFrame";
     d.states["eddy_mean"].topic=mean;d.states["eddy_mean"].type="eddy_driver/msg/EddyChannelMean";
+    const auto status_topic = d.param<std::string>("eddy_status_topic", "/eddy/status");
+    if (!status_topic.empty()) {
+        d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyStatus>(status_topic, 10,
+            [this](eddy_driver::msg::EddyStatus::ConstSharedPtr msg) {
+                auto& d = *impl_;
+                std::lock_guard<std::mutex> lock(d.mutex);
+                d.eddy_status = msg;
+                d.eddy_status_arrival = Clock::now();
+            }));
+    }
     if(!raw.empty())d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyFrame>(raw,sensor_qos,
         [this](eddy_driver::msg::EddyFrame::ConstSharedPtr msg) {auto& d=*impl_;std::lock_guard<std::mutex> lock(d.mutex);
             d.mark("eddy_raw",msg->header,msg->channel_count==8&&msg->samples_per_channel==20,"invalid_channel_sample_contract");

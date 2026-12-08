@@ -1,0 +1,14 @@
+# D405 RGB 261922274549. Same camera rays as the 640x480 software reference.
+# 640x480 K (fx, fy, cx, cy): 393.100891, 392.539551, 311.093323, 243.077438
+# 640x360 K (fx, fy, cx, cy): 326.733215, 326.266632, 312.597046, 182.557877
+# Both modes report identical distortion. u2 = (u1-cx1)*fx2/fx1+cx2; likewise for v.
+image_width: 640
+image_height: 360
+reference_x: 320.0
+reference_y: 279.74
+reference_dx_dy: 0.0
+heading_y_min: 259.792
+heading_y_max: 299.688
+min_local_rows: 6
+max_row_gap_px: 7.481
+max_local_residual_px: 4.156

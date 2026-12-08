@@ -5,7 +5,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <meta content="no-referrer" name="referrer"/>
-<meta content="default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' http://*:8082" http-equiv="Content-Security-Policy"/>
+<meta content="default-src 'self'; img-src 'self' data: blob: http://127.0.0.1:8879; connect-src 'self' ws: wss: http://192.168.127.10:8086 http://192.168.127.10:8089 http://192.168.1.148:8089 http://127.0.0.1:8089 http://localhost:8089; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' http://*:8082" http-equiv="Content-Security-Policy"/>
 <title>工业智能巡检 · East Eleair</title>
 <link href="theme.css?v=20261109-four-grid-restored" rel="stylesheet"/>
 <script defer="" src="theme.js"></script>
@@ -13,18 +13,20 @@
 <script defer src="connection_config.js?v=20261110-merged"></script>
 <script defer="" src="replay.js"></script>
 <script defer="" src="camera_tuning.js"></script>
-<script defer="" src="model_workbench.js?v=20261117-availability"></script>
+<script defer="" src="model_workbench.js?v=20261130-model-selection"></script>
 <script defer src="mission_status.js?v=tank-mission-c-v1"></script>
-<script defer="" src="vision.js?v=20261105-chassis-link"></script>
+<script defer="" src="vision.js?v=20261202-vision"></script>
 <script defer="" src="vehicle_model.js?v=20261109-r6-full-restored"></script>
 <script defer="" src="lidar_preview.js?v=20261109-r6-full-restored"></script>
-<script defer="" src="console.js?v=20261126-eddy9"></script>
+<script defer="" src="console.js?v=20261130-labels"></script>
 <link href="takeover_notice.css?v=20261110-merged" rel="stylesheet"/>
 <script defer src="takeover_notice.js?v=20261110-merged"></script>
-<script defer src="robot_embed.js?v=20261110-merged"></script>
+<script defer src="robot_embed.js?v=20261202-vision"></script>
 <script defer src="slam_embed.js?v=20261110-slam-layout"></script>
 <link href="emat.css?v=20261110-merged" rel="stylesheet"/>
 <script defer src="emat.js?v=20261110-merged"></script>
+<script defer src="bev_delivery.js"></script>
+<script defer src="console_admin.js"></script>
 </head>
 <body><svg aria-hidden="true" class="icon-sprite" xmlns="http://www.w3.org/2000/svg"><symbol id="icon-brand" viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"></path><path d="m7.5 4.5 9 5v5"></path></symbol><symbol id="icon-monitor" viewBox="0 0 24 24"><rect height="13" rx="2" width="18" x="3" y="4"></rect><path d="M8 21h8m-4-4v4M6 11h3l2-4 3 7 2-3h2"></path></symbol><symbol id="icon-record" viewBox="0 0 24 24"><rect height="18" rx="2" width="16" x="4" y="3"></rect><path d="M8 7h8M8 11h5M8 15h3"></path><circle cx="16" cy="16" r="2"></circle></symbol><symbol id="icon-play" viewBox="0 0 24 24"><rect height="16" rx="2" width="18" x="3" y="4"></rect><path d="m10 8 6 4-6 4z"></path></symbol><symbol id="icon-events" viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4M8 9h5M8 13h3M8 17h8"></path><circle cx="18" cy="6" r="3"></circle></symbol><symbol id="icon-devices" viewBox="0 0 24 24"><rect height="10" rx="2" width="10" x="7" y="7"></rect><path d="M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4"></path><path d="M10 10h4v4h-4z"></path></symbol><symbol id="icon-camera" viewBox="0 0 24 24"><rect height="15" rx="2" width="18" x="3" y="5"></rect><circle cx="12" cy="12" r="4"></circle><path d="M8 5V3h8v2"></path></symbol><symbol id="icon-stop" viewBox="0 0 24 24"><rect height="12" rx="1" width="12" x="6" y="6"></rect></symbol><symbol id="icon-measure" viewBox="0 0 24 24"><path d="M4 8v8m16-8v8M4 12h16m-4-3 4 3-4 3M8 9l-4 3 4 3"></path></symbol></svg><a class="skip-link" href="#workspace">跳转至工作区</a>
 <div class="shell"><aside class="sidebar"><div class="product-mark"><svg aria-hidden="true" class="icon"><use href="#icon-brand"></use></svg><div><strong>EAST ELEAIR</strong><span>工业智能巡检平台</span></div></div><div class="nav-caption">工作空间</div><nav aria-label="主视图">
@@ -40,17 +42,18 @@
 </nav><div class="sidebar-note"><span class="eyebrow">INSPECTION CONSOLE</span><p>感知 · 巡检 · 记录</p><small>运行状态以设备回传为准</small></div></aside>
 <div class="operations-dock"><header class="topbar">
 <div class="brand">
-<div><h1>工业智能巡检控制台</h1></div>
+<div class="console-title"><h1>工业智能巡检控制台</h1><button type="button" id="all-stop" title="停止运行任务，封存本次录包，保留设备连接"><svg aria-hidden="true" class="icon"><use href="#icon-stop"></use></svg><strong>STOP</strong><span>停止任务并保存</span></button></div>
 <div aria-label="常驻状态" class="headline">
 <span class="badge muted" id="robot-badge">机器人 tank_inspection_robot（默认）</span>
 <span class="badge warn" id="connection" role="status">未连接</span>
 <span class="badge muted" id="mode-badge">模式 未知</span>
 </div>
 </div><div aria-label="任务与存储状态" class="system-status"><div class="status-cell"><span class="status-label">采集状态</span><span class="badge muted" id="task-badge">采集 未开始</span></div><div class="status-cell"><span class="status-label">当前任务</span><span class="badge muted" id="run-badge">run 未开始</span></div><div class="status-cell"><span class="status-label">数据存储</span><span class="badge muted" id="ssd-badge">SSD 未知</span></div></div>
+<p id="all-stop-result" role="status" aria-live="polite" hidden></p>
 <div class="top-alert" id="top-alert" role="alert"></div>
 </header><section aria-label="采集与测厚快捷操作" class="commandbar"><div class="command-actions">
 <button class="primary" disabled="" id="quick-start"><svg aria-hidden="true" class="icon"><use href="#icon-play"></use></svg>一键启动采集</button>
-<button class="danger" disabled="" id="quick-stop"><svg aria-hidden="true" class="icon"><use href="#icon-stop"></use></svg>一键停止</button>
+<button class="danger" disabled="" id="quick-stop"><svg aria-hidden="true" class="icon"><use href="#icon-stop"></use></svg>停止采集</button>
 <button class="quiet" disabled="" id="quick-replay"><svg aria-hidden="true" class="icon"><use href="#icon-play"></use></svg>一键回放</button>
 <label>测厚数据 <select id="measurement-source"><option value="saved">已有波形</option><option value="live">实时采集</option></select></label>
 <button class="primary" disabled="" id="measure-thickness"><svg aria-hidden="true" class="icon"><use href="#icon-measure"></use></svg>一键测厚</button>
@@ -63,23 +66,24 @@
 <div class="toolbar"><button id="model-prev" data-model-action="sample">上一张</button><span id="model-position"></span><button id="model-next" data-model-action="sample">下一张</button><select id="model-side"><option value="left_xy">标左边界</option><option value="right_xy">标右边界</option></select><button id="model-undo">撤销当前侧点</button><button id="model-clear">清空草稿</button></div>
 <canvas id="model-canvas" style="width:100%;max-width:960px;height:auto;touch-action:none;background:#111" aria-label="原图焊缝边界标注"></canvas>
 <p>每侧至少 6 点，按原图纵向标注；未保存草稿切换图片时会提示。无焊缝图片可作为负样本。</p>
-<div class="toolbar"><label><input id="model-negative" type="checkbox">人工确认无目标焊缝</label><label>标注人 <input id="model-author" maxlength="80"></label><label>物理样件/场景组 <input id="model-group" maxlength="96" placeholder="plate01_viewA"></label><label>用途 <select id="model-split"><option value="train">训练</option><option value="val">验证</option><option value="test">留出测试</option></select></label><button id="model-save" data-model-action="label">保存人工标注</button></div>
-<p>同一物理样件或相邻视角使用同一组，组不能跨集合。完整标注且同时具有训练、验证、测试组后才可训练。替换要求测试集中包含有焊缝和无焊缝样本，且相对原模型覆盖、召回、误差、误报均不退化；通过不代表实机验收。</p>
-<div class="toolbar"><label>训练轮数 <input id="model-epochs" type="number" min="1" max="100" value="24"></label><button id="model-train" data-model-action="train">开始离线训练与评估</button><button id="model-cancel" data-model-action="cancel">停止当前训练</button></div>
+<div class="toolbar"><label><input id="model-negative" type="checkbox">人工确认无目标焊缝</label><label>标注人 <input id="model-author" maxlength="80"></label><label>物理样件/场景组（整组共用） <input id="model-group" maxlength="96" placeholder="必填，例如 样件01 视角A"></label><button id="model-save" data-model-action="label">保存人工标注</button></div>
+<p id="model-message" role="status"></p>
+<p>场景组填写一次即可。全部图片保存后，系统按样本随机划分约 70% 训练、15% 验证、15% 留出测试。测试结果反映本数据集内的表现。替换要求测试集中包含有焊缝和无焊缝样本，且相对原模型覆盖、召回、误差、误报均不退化；通过不代表实机验收。</p>
+<div class="toolbar"><label>模型名称 <input id="model-name" maxlength="80" placeholder="例如：薄板直缝 第2版（可选）"></label><label>训练轮数 <input id="model-epochs" type="number" min="1" max="100" value="24"></label><button id="model-train" data-model-action="train">开始离线训练与评估</button><button id="model-cancel" data-model-action="cancel">停止当前训练</button></div>
 <p id="model-job-status" role="status"></p><select id="model-job" aria-label="候选任务"></select>
-<div class="toolbar"><button id="model-activate" data-model-action="activate">替换为所选合格模型</button><button id="model-rollback" data-model-action="rollback">回退上一模型</button></div>
-<p id="model-current"></p><p id="model-message" role="status">模型工作台默认关闭，等待服务能力。</p>
+<div class="toolbar"><button id="model-activate" data-model-action="activate">替换为所选模型</button><button id="model-rollback" data-model-action="rollback">回退上一模型</button></div>
+<p id="model-current"></p>
 <p>替换只改变下次人工启动视觉时的加载版本，不启动识别或底盘。训练使用现有独立环境，缺少依赖时明确失败，不自动安装。</p>
 </section></section>
 <section aria-labelledby="title-realtime" class="view active" id="view-realtime"><div class="page-heading"><div><h2 id="title-realtime">实时巡检</h2></div></div><div class="monitor-layout"><div class="camera-grid preview-grid">
 <section class="panel video-card video-secondary" data-stream="depth_camera">
-<div class="video-title"><h2><svg aria-hidden="true" class="icon"><use href="#icon-camera"></use></svg>D405</h2><span class="rate-pair">接收 <b id="depth_camera-receive-fps">0.0</b> / 显示 <b id="depth_camera-display-fps">0.0</b> FPS</span></div>
+<div class="video-title"><h2><svg aria-hidden="true" class="icon"><use href="#icon-camera"></use></svg>D405 彩色与焊缝叠加</h2><span class="rate-pair">接收 <b id="depth_camera-receive-fps">0.0</b> / 显示 <b id="depth_camera-display-fps">0.0</b> FPS</span></div>
 <div class="screen" id="depth_camera-screen"><canvas aria-label="D405 实时画面" id="depth_camera-canvas"></canvas><canvas aria-hidden="true" class="overlay" id="depth_camera-reference"></canvas><canvas aria-hidden="true" class="overlay" id="depth_camera-overlay"></canvas><div class="screen-state" id="depth_camera-state">尚未收到预览</div></div>
 <div class="toolbar video-tools"><button class="quiet" data-overlay="depth_camera">隐藏叠加</button><button class="quiet" data-fullscreen="depth_camera">全屏</button></div>
 
 <p class="muted tracking-display" id="depth_camera-tracking-display" aria-live="polite">当前为原始预览；等待新鲜的同帧巡迹结果</p>
 <p class="muted tracking-display" id="depth_camera-reference-display">启动视觉巡迹后显示当前生效的参考线</p>
-<details class="frame-details"><summary>帧信息与诊断</summary><p class="frame-kind">画面类型：<span id="depth_camera-kind">内容类型未提供</span></p><p class="video-meta" id="depth_camera-meta">等待 status_sensor</p><small>深度 JPEG 只作为可视化；没有原始深度与有效标定时不提供毫米读数或图面测距。</small></details></section>
+<details class="frame-details"><summary>帧信息与诊断</summary><p class="frame-kind">画面类型：<span id="depth_camera-kind">内容类型未提供</span></p><p class="video-meta" id="depth_camera-meta">等待 status_sensor</p><small>黄色虚线表示循迹参考中线，红线表示当前帧识别到的焊缝中线。</small></details></section>
 <section class="panel video-card video-secondary" data-stream="fisheye">
 <div class="video-title"><h2><svg aria-hidden="true" class="icon"><use href="#icon-camera"></use></svg>鱼眼相机</h2><span class="rate-pair">接收 <b id="fisheye-receive-fps">0.0</b> / 显示 <b id="fisheye-display-fps">0.0</b> FPS</span></div>
 <div class="screen" id="fisheye-screen"><canvas aria-label="鱼眼相机实时画面" id="fisheye-canvas"></canvas><canvas aria-hidden="true" class="overlay" id="fisheye-overlay"></canvas><div class="screen-state" id="fisheye-state">尚未收到预览</div></div>
@@ -122,7 +126,7 @@
 <div class="alert-list" id="alert-list"><p class="muted">尚无告警数据</p></div>
 </section><section class="panel tracking-panel">
 <div class="head"><h2>巡迹结果</h2><span class="muted" id="tracking-age">未收到</span></div>
-<div class="vision-controls" aria-label="视觉巡迹实验操作"><button id="vision-capture-start" disabled>开始图片采集（无需模型）</button><button class="primary" id="vision-start" disabled>启动视觉巡迹</button><button class="danger" id="vision-stop" disabled>停止视觉巡迹</button><button id="vision-save" disabled>保存实验样本</button></div>
+<div class="vision-controls" aria-label="视觉巡迹实验操作"><button id="vision-capture-start" disabled>开始图片采集（无需模型）</button><button class="primary" id="vision-start" disabled>启动视觉循迹</button><button class="danger" id="vision-stop" disabled>停止视觉循迹</button><button id="vision-save" disabled>保存实验样本</button></div>
 <p class="reason muted" id="vision-message" role="status">等待板端巡迹能力</p>
 <div id="vision-candidates" hidden>
 <p class="reason" id="vision-candidate-message" role="status">等待候选线</p>
@@ -148,6 +152,7 @@
 <p class="mono muted" id="pose-meta">坐标系、轴方向与源时间待回包；未注册到罐体资产坐标。</p>
 </section>
 <section class="panel"><div class="head"><h2>涡流通道波形</h2><button type="button" id="eddy-live" disabled>回到实时</button></div>
+<p class="muted" id="eddy-protocol" role="status"></p>
 <div aria-label="高亮通道" class="chart-legend" id="eddy-legend"></div>
 <canvas aria-label="八通道波形，点击通道高亮，向右拖动回看" class="chart" id="eddy-chart" style="height:280px;touch-action:none;cursor:grab"></canvas>
 <label>浏览历史帧 <input id="eddy-seek" type="range" min="0" max="0" value="0" disabled></label>
@@ -190,6 +195,7 @@
 <div class="toolbar">
 <label>采集批次 <select id="replay-run"><option value="">正在读取历史批次…</option></select></label>
 <button disabled="" id="replay-refresh">刷新批次</button>
+<button type="button" id="delete-recording" class="danger" disabled>删除所选采集包</button><span id="delete-result" role="status" aria-live="polite"></span>
 <label>速度 <select id="replay-rate"><option value="0.5">0.5 倍</option><option selected="" value="1">1 倍</option><option value="2">2 倍</option></select></label>
 </div>
 <div class="buttons" style="margin-top:12px">

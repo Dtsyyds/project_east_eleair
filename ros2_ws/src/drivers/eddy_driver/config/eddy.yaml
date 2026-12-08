@@ -1,8 +1,11 @@
 eddy_driver_node:
   ros__parameters:
     # STM32 USB 虚拟串口。
-    # 由 udev 规则为本 Eddy 设备（USB 序列号 5B91074919）创建的稳定别名。
+    # 由 udev 根据 RDK 扩展坞 1 号口和适配器型号 1a86:55d3 创建。
     # 请勿使用会随插拔顺序变化的 /dev/ttyACM0。
+    transport: serial
+    udp_host_ip: 192.168.31.100
+    udp_device_ip: 192.168.31.222
     device: /dev/eddy
     baud: 4000000
 

@@ -30,7 +30,7 @@ hardware:
   d405_depth_profile: 640x480x15
 emat:
   saved_waveform: experiments/emat/采集数据.txt
-  # 未接入测厚设备；实时测厚应明确失败，不探测未知串口。
+  # 测厚设备固定接扩展口 2，串口别名由 udev 创建。
   serial_port: /dev/emat
   baudrate: 115200
   sample_count: 4000

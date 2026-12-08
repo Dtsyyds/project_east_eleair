@@ -84,4 +84,11 @@ ament_export_include_directories(include)
 ament_export_libraries(eddy_driver_core)
 ament_export_dependencies(rosidl_default_runtime)
 
+if(BUILD_TESTING)
+  enable_testing()
+  add_executable(eddy_protocol_test test/eddy_protocol_test.cpp)
+  target_link_libraries(eddy_protocol_test PRIVATE eddy_driver_core)
+  add_test(NAME eddy_wire_protocol COMMAND eddy_protocol_test)
+endif()
+
 ament_package()

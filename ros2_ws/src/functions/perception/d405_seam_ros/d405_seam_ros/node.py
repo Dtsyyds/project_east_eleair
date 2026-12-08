@@ -39,26 +39,39 @@ def main(argv=None):
     parser.add_argument('--stream', choices=('infra1', 'color'), default='infra1')
     parser.add_argument('--namespace', default='/vision/d405_seam')
     parser.add_argument('--camera-prefix', default='/d405/camera')
-    parser.add_argument('--depth-scale-m', type=float, required=True)
+    parser.add_argument('--depth-scale-m', type=float)
     parser.add_argument('--duration', type=float, default=0.)
     parser.add_argument('--output', help='New analysis directory. Lightweight results only unless save requested.')
     parser.add_argument('--session-id', default='live_read_only')
     parser.add_argument('--events', help='New event directory, only explicit save_snapshot requests copy raw inputs')
     parser.add_argument('--overlay', action='store_true')
-    parser.add_argument('--tracking-error-config', default=str(project_file('config/d405/weld_tracking_error.yaml')),
+    parser.add_argument('--tracking-error-config', default=None,
                         help='Fixed image reference for /weld_tracking/error; independent of A configuration')
+    parser.add_argument('--micro-obstacle-config', help='Optional probe geometry and obstacle guard settings')
+    parser.add_argument('--fixture-geometry', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(remove_ros_args(args=argv)[1:] if argv is not None else remove_ros_args()[1:])
+    import os
+    if args.fixture_geometry and (os.getenv('ROS_LOCALHOST_ONLY') != '1' or os.getenv('ROS_DOMAIN_ID') != '188'):
+        parser.error('fixture geometry requires the isolated replay domain')
     config = load_config(args.config)
     if args.runtime_mode == 'candidate' and config.get('algorithm') != 'round1_a':
         parser.error('candidate mode requires frozen round1_a')
     if args.source_timeout <= 0: parser.error('positive source timeout required')
-    error_reference = ErrorReference.load(args.tracking_error_config)
-    if args.depth_scale_m <= 0: parser.error('positive explicit depth scale required')
+    default_reference = ErrorReference.load(args.tracking_error_config or project_file('config/d405/weld_tracking_error.yaml'))
+    references = {}
+    if args.stream == 'color' and args.tracking_error_config is None:
+        rgb_reference = ErrorReference.load(project_file('config/d405/weld_tracking_error_640x360.yaml'))
+        references[(rgb_reference.image_width, rgb_reference.image_height)] = rgb_reference
+    if args.depth_scale_m is None or not np.isfinite(args.depth_scale_m) or args.depth_scale_m <= 0:
+        if not args.micro_obstacle_config or config['mode'] != 'vision_only':
+            parser.error('positive explicit depth scale required')
+        args.depth_scale_m = None  # RGB tracking still works. Obstacle depth is unknown.
     rclpy.init(args=argv)
 
     class SeamNode(Node):
         def __init__(self):
             super().__init__('d405_seam_node')
+            self.error_reference = default_reference
             if args.runtime_mode == 'candidate':
                 from d405_seam_tracking.candidate_pipeline import CandidatePipeline
                 self.pipeline = CandidatePipeline(config)
@@ -92,6 +105,11 @@ def main(argv=None):
             persistent = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             prefix = args.camera_prefix.rstrip('/')
             image_topic = prefix + ('/color/image_raw' if args.stream == 'color' else '/infra1/image_rect_raw')
+            self.obstacles = None
+            if args.micro_obstacle_config:
+                from .micro_obstacle import ObstacleInput
+                self.obstacles = ObstacleInput(self, args, fixture=args.fixture_geometry)
+                self.create_timer(.05, self.obstacles.expire)
             self.subscriptions_owned = [
                 self.create_subscription(Image, image_topic, lambda m: self.image('image', m), qos),
                 self.create_subscription(Image, prefix + '/depth/image_rect_raw', lambda m: self.image('depth', m), qos),
@@ -153,6 +171,8 @@ def main(argv=None):
             self.candidates_pub.publish(output)
 
         def info(self, kind, message):
+            if self.obstacles and kind == 'depth':
+                self.obstacles.add('info', message)
             try: self.calibration[kind] = from_camera_info(message, 'live_camera_info:' + kind)
             except ValueError as exc: self.reject(str(exc))
 
@@ -165,6 +185,8 @@ def main(argv=None):
             self.invalid += 1; self.errors[reason] = self.errors.get(reason, 0) + 1
 
         def image(self, kind, message):
+            if self.obstacles and kind == 'depth':
+                self.obstacles.add('depth', message)
             try:
                 if config['mode'] == 'vision_only':
                     if kind != 'image': return
@@ -189,6 +211,7 @@ def main(argv=None):
             if self.latest is None: return
             callback_started = time.perf_counter()
             image, depth, receive = self.latest; self.latest = None
+            self.error_reference = references.get((image.width, image.height), default_reference)
             self.sequence += 1
             error_fields, error_reason = invalid_error(), 'frame_processing_failed'
             if len(self.calibration) != 2 or self.extrinsics is None:
@@ -206,7 +229,7 @@ def main(argv=None):
                                'depth_frame_id': None if depth is None else depth.header.frame_id, 'depth_unit_source': 'explicit_ros_driver_mm_contract'}, receive)
                 result, diagnostic = self.pipeline.process(frame, diagnostic=True)
                 if config.get('algorithm') == 'round1_a':
-                    error_fields, error_reason = tracking_error(result, a.shape[1], a.shape[0], error_reference)
+                    error_fields, error_reason = tracking_error(result, a.shape[1], a.shape[0], self.error_reference)
                 else:
                     error_reason = 'tracking_error_requires_round1_a'
                 result['source'].update(image_width=a.shape[1], image_height=a.shape[0])
@@ -284,6 +307,7 @@ def main(argv=None):
             if self.capture_request: self.capture_request.poll()
             return {'runtime_mode': args.runtime_mode, 'actual_inference_backend': 'cpu_channels_last_fp32' if args.runtime_mode == 'candidate' else config['visual_backend'], 'model_sha256': getattr(self.pipeline.visual,'model_sha256',None), 'source_timeout_sec': args.source_timeout, 'session_id': args.session_id, 'sync': self.sync.finish(), 'processed': self.processed, 'latest_dropped': self.latest_dropped,
                     'sync_mode': 'image_only_no_depth_match' if config['mode'] == 'vision_only' else 'two_source_tolerance',
+                    'micro_obstacle': self.obstacles.status() if self.obstacles else {'enabled': False},
                     'image_only_work_items': self.image_only_work_items,
                     'missing_calibration': self.missing_calibration, 'invalid': self.invalid, 'errors': self.errors, 'states': self.states,
                     'pending_matched': int(self.latest is not None), 'camera_owners_added': 0, 'actual_processing_fps': self.processed / max(.001, time.monotonic() - self.started),
@@ -296,7 +320,7 @@ def main(argv=None):
                     'overlay_published': self.overlay_published,
                     'tracking_error_published': self.tracking_error_published,
                     'tracking_error_reasons': self.tracking_error_reasons,
-                    'tracking_error_reference': vars(error_reference),
+                    'tracking_error_reference': vars(self.error_reference),
                     'candidate_selection_supported': args.runtime_mode == 'candidate',
                     'selection': self.pipeline.recovery.status() if args.runtime_mode == 'candidate' else None,
                     'writer': None if self.writer is None else self.writer.worker.status,
@@ -324,6 +348,7 @@ def main(argv=None):
     node = None
     try:
         node = SeamNode()
+        node.diagnostics()
         while rclpy.ok() and (args.duration <= 0 or time.monotonic() - node.started < args.duration):
             rclpy.spin_once(node, timeout_sec=.02)
     except KeyboardInterrupt: pass

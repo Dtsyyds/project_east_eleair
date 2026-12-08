@@ -255,6 +255,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "d405_serial_number", default_value="260322276866,352122271190",
             description="Allowed D405 SDK serials, comma-separated; a single serial pins one device."),
+        DeclareLaunchArgument("d405_enable_infra", default_value="true"),
         DeclareLaunchArgument("d405_rgb_profile", default_value="848x480x30"),
         DeclareLaunchArgument("d405_depth_profile", default_value="848x480x30"),
         DeclareLaunchArgument("d405_config_file", default_value=str(share / "config/d405_startup.yaml")),
@@ -278,6 +279,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "start_eddy", default_value="false",
             description="Start the local STM32 USB-UART eddy-current driver."),
+        DeclareLaunchArgument("eddy_transport", default_value="serial", choices=["serial", "udp"]),
         DeclareLaunchArgument("eddy_device", default_value="/dev/eddy"),
         DeclareLaunchArgument("eddy_baud", default_value="4000000"),
         DeclareLaunchArgument("eddy_publish_rate", default_value="10.0"),
@@ -285,7 +287,7 @@ def generate_launch_description():
         DeclareLaunchArgument("eddy_sensor_id", default_value="UNASSIGNED"),
         DeclareLaunchArgument("eddy_calibration_id", default_value="UNASSIGNED"),
         DeclareLaunchArgument("eddy_frame_id", default_value="eddy_probe_link"),
-        DeclareLaunchArgument("eddy_sampling_rate_hz", default_value="0.0"),
+        DeclareLaunchArgument("eddy_sampling_rate_hz", default_value="10000.0"),
         DeclareLaunchArgument("eddy_gain_db", default_value="-1.0"),
         DeclareLaunchArgument("eddy_lift_off_mm", default_value="-1.0"),
         DeclareLaunchArgument("start_sync", default_value="false"),
@@ -436,8 +438,8 @@ def generate_launch_description():
                 "device_type": "D405",
                 "enable_color": "true",
                 "enable_depth": "true",
-                "enable_infra1": "true",
-                "enable_infra2": "true",
+                "enable_infra1": LaunchConfiguration("d405_enable_infra"),
+                "enable_infra2": LaunchConfiguration("d405_enable_infra"),
                 # D405 exposes its RGB stream through the depth module rather
                 # than a separate RGB camera sensor.
                 "depth_module.color_profile": LaunchConfiguration("d405_rgb_profile"),
@@ -488,6 +490,7 @@ def generate_launch_description():
             emulate_tty=True,
             condition=IfCondition(start_eddy),
             parameters=[{
+                "transport": LaunchConfiguration("eddy_transport"),
                 "device": LaunchConfiguration("eddy_device"),
                 "baud": LaunchConfiguration("eddy_baud"),
                 "publish_rate": LaunchConfiguration("eddy_publish_rate"),

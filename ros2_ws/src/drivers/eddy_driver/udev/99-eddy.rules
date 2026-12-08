@@ -1,3 +1,2 @@
-# Eddy STM32 USB CDC ACM serial adapter (serial: 5B91074919).
-# Create a stable path independent of the kernel-assigned ttyACM number.
-SUBSYSTEM=="tty", KERNEL=="ttyACM*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d3", ATTRS{serial}=="5B91074919", SYMLINK+="eddy", GROUP="dialout", MODE="0660"
+# RDK vehicle hub port 1: eddy-current USB serial adapter (1a86:55d3).
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="55d3", ENV{ID_PATH}=="platform-34000000.pcie-pci-0000:07:00.0-usb-0:1.1:1.0", SYMLINK+="eddy", GROUP="dialout", MODE="0660"

@@ -350,3 +350,15 @@ pre { margin: 10px 0 0; padding: 14px; background: var(--canvas); border-radius:
 
 #eddy-legend button[aria-pressed="true"] { outline: 2px solid currentColor; }
 #eddy-chart:active { cursor: grabbing !important; }
+
+.console-title { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+#all-stop { display: inline-flex; gap: 9px; align-items: center; min-height: 44px; padding: 6px 16px; border: 2px solid #ffb8b5; background: #a51b22; color: #fff; border-radius: 6px; }
+#all-stop strong { font: 800 20px/1.05 system-ui,sans-serif; letter-spacing: .04em; }
+#all-stop:hover { background: #ba2026; }
+#all-stop:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+#all-stop-result { margin: 4px 0 6px; font-size: 13px; overflow-wrap: anywhere; }
+#all-stop-result[data-state="partial"], #delete-result[data-failed="true"] { color: var(--warn); }
+@media (max-width: 720px) {
+  #all-stop { position: fixed; right: 10px; bottom: 12px; z-index: 40; box-shadow: 0 2px 8px #0008; }
+  #workspace { padding-bottom: 70px; }
+}

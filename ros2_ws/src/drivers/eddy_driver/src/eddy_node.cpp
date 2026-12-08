@@ -13,6 +13,9 @@ namespace eddy_driver
 EddyNode::EddyNode(const rclcpp::NodeOptions & options)
 : Node("eddy_driver_node", options)
 {
+  const auto transport = declare_parameter<std::string>("transport", "serial");
+  const auto host_ip = declare_parameter<std::string>("udp_host_ip", "192.168.31.100");
+  const auto device_ip = declare_parameter<std::string>("udp_device_ip", "192.168.31.222");
   declare_parameter<std::string>("device", device_);
   declare_parameter<int>("baud", baud_);
   declare_parameter<std::string>("frame_id", frame_id_);
@@ -61,23 +64,25 @@ EddyNode::EddyNode(const rclcpp::NodeOptions & options)
     command_topic_, 10,
     std::bind(&EddyNode::command_callback, this, std::placeholders::_1));
 
-  if (!driver_.connect(device_, baud_, queue_capacity_)) {
-    RCLCPP_FATAL(
-      get_logger(), "Failed to open Eddy device %s at %d baud",
-      device_.c_str(), baud_);
-    throw std::runtime_error("Failed to connect Eddy device");
+  if (transport == "serial") {
+    if (!driver_.connect(device_, baud_, queue_capacity_)) {
+      throw std::runtime_error("Failed to open Eddy device " + device_);
+    }
+  } else if (transport == "udp") {
+    if (!driver_.connect_udp(host_ip, device_ip, queue_capacity_)) {
+      throw std::runtime_error("Failed to bind Eddy UDP " + host_ip + ":8080");
+    }
+  } else {
+    throw std::invalid_argument("Eddy transport must be serial or udp");
   }
 
-  // 启动后恢复当前设备设置。
-  driver_.send_command(EddyDriver::CMD_QUERY_AMPLITUDE, 0);
-  driver_.send_command(EddyDriver::CMD_QUERY_FREQUENCY, 0);
-
+  query_settings();
   const auto status_period = std::chrono::duration<double>(1.0 / status_publish_rate_);
   status_timer_ = create_wall_timer(
     std::chrono::duration_cast<std::chrono::nanoseconds>(status_period),
     std::bind(&EddyNode::publish_status, this));
 
-  const auto query_period = std::chrono::duration<double>(1.0 / settings_query_rate_);
+  const auto query_period = std::chrono::duration<double>(0.5 / settings_query_rate_);
   query_timer_ = create_wall_timer(
     std::chrono::duration_cast<std::chrono::nanoseconds>(query_period),
     std::bind(&EddyNode::query_settings, this));
@@ -87,8 +92,8 @@ EddyNode::EddyNode(const rclcpp::NodeOptions & options)
 
   RCLCPP_INFO(
     get_logger(),
-    "Eddy driver ready: %s @ %d, frame_id=%s, data=%s, channel_mean=%s, status=%s, cmd=%s",
-    device_.c_str(), baud_, frame_id_.c_str(),
+    "Eddy driver ready: %s (%s), frame_id=%s, data=%s, channel_mean=%s, status=%s, cmd=%s",
+    transport.c_str(), (transport == "serial" ? device_ : device_ip).c_str(), frame_id_.c_str(),
     data_topic_.c_str(), channel_mean_topic_.c_str(), status_topic_.c_str(),
     command_topic_.c_str());
 }
@@ -109,6 +114,7 @@ void EddyNode::data_publish_loop()
     EddyDriver::AdcFrame frame{};
 
     if (!driver_.wait_for_frame(frame, 100)) {
+      if (!driver_.is_connected()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
       continue;
     }
 
@@ -186,56 +192,52 @@ void EddyNode::query_settings()
     return;
   }
 
-  const bool amp_ok = driver_.send_command(EddyDriver::CMD_QUERY_AMPLITUDE, 0);
-  const bool freq_ok = driver_.send_command(EddyDriver::CMD_QUERY_FREQUENCY, 0);
-
-  if (!amp_ok || !freq_ok) {
-    RCLCPP_WARN_THROTTLE(
-      get_logger(), *get_clock(), 5000,
-      "Failed to query current excitation amplitude/frequency");
-  }
+  const auto command = next_query_;
+  next_query_ = command == EddyDriver::CMD_QUERY_AMPLITUDE ?
+    EddyDriver::CMD_QUERY_FREQUENCY : EddyDriver::CMD_QUERY_AMPLITUDE;
+  execute_command(command, 0, false);
 }
 
-bool EddyNode::validate_command(uint8_t command, uint32_t value) const
+void EddyNode::execute_command(uint8_t command, uint32_t value, bool from_operator)
 {
-  switch (command) {
-    case EddyDriver::CMD_SET_AMPLITUDE:
-    case EddyDriver::CMD_SET_FREQUENCY:
-      // data 是完整 uint32；由 STM32 按协议截断/限幅并通过读回响应确认实际值。
-      (void)value;
-      return true;
-
-    case EddyDriver::CMD_QUERY_AMPLITUDE:
-    case EddyDriver::CMD_QUERY_FREQUENCY:
-      return true;
-
-    default:
-      return false;
+  EddyDriver::StatusFrame reply{};
+  if (driver_.send_command(command, value, &reply)) {
+    if (from_operator) {
+      RCLCPP_INFO(get_logger(), "EDDY cmd=0x%02X requested=%u reply=0x%02X readback=%u",
+                  command, value, reply.cmd, reply.value);
+      publish_status();
+    }
+  } else if (reply.is_error) {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+      "EDDY E0 cmd=0x%02X stage=%u status=%u detail=%u",
+      reply.failed_command, reply.error_stage, reply.hal_status, reply.detail);
+    if (from_operator) publish_status();
+  } else {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+      "EDDY cmd=0x%02X: no matching response; output setting unconfirmed", command);
   }
 }
 
 void EddyNode::command_callback(const eddy_driver::msg::EddyCommand::SharedPtr msg)
 {
-  if (!msg) {
-    return;
+  if (!msg) return;
+  switch (msg->command) {
+    case EddyDriver::CMD_SET_AMPLITUDE:
+      if (msg->value < EddyDriver::kMinAmplitude || msg->value > EddyDriver::kMaxAmplitude) {
+        RCLCPP_WARN(get_logger(), "EDDY amplitude must be in [1, 800]");
+        return;
+      }
+      break;
+    case EddyDriver::CMD_SET_FREQUENCY:
+    case EddyDriver::CMD_QUERY_AMPLITUDE:
+    case EddyDriver::CMD_QUERY_FREQUENCY:
+    case EddyDriver::CMD_DDS_SELF_TEST:
+      break;
+    default:
+      RCLCPP_WARN(get_logger(), "Unknown EDDY command 0x%02X", msg->command);
+      return;
   }
-
-  if (!validate_command(msg->command, msg->value)) {
-    RCLCPP_WARN(
-      get_logger(), "Invalid Eddy command: cmd=0x%02X value=%u",
-      msg->command, msg->value);
-    return;
-  }
-
-  const uint32_t value =
-    (msg->command == EddyDriver::CMD_QUERY_AMPLITUDE ||
-     msg->command == EddyDriver::CMD_QUERY_FREQUENCY) ? 0 : msg->value;
-
-  if (!driver_.send_command(msg->command, value)) {
-    RCLCPP_ERROR(
-      get_logger(), "Failed to send Eddy command: cmd=0x%02X value=%u",
-      msg->command, value);
-  }
+  execute_command(msg->command, msg->value, true);
 }
 
 }  // namespace eddy_driver

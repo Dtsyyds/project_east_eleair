@@ -1,0 +1,5 @@
+# RDK vehicle hub on PCI 0000:07:00.0, USB root port 1.
+# Hub port 1: eddy current, /dev/eddy, bound by port and USB ID 1a86:55d3 in 99-eddy.rules.
+# Ports 2 and 3: identical CH340 adapters with no unique serial, identified by physical port.
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="7523", ENV{ID_PATH}=="platform-34000000.pcie-pci-0000:07:00.0-usb-0:1.2:1.0", SYMLINK+="emat", GROUP="dialout", MODE="0660"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="7523", ENV{ID_PATH}=="platform-34000000.pcie-pci-0000:07:00.0-usb-0:1.3:1.0", SYMLINK+="duct_USB", GROUP="dialout", MODE="0660"

@@ -2,12 +2,14 @@
 from __future__ import annotations
 import base64
 import copy
+from datetime import datetime
 import hashlib
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import random
 import signal
 import subprocess
 import threading
@@ -27,10 +29,33 @@ def digest(path):
     return h.hexdigest()
 
 
-def identifier(value):
+def identifier(value, error='invalid_identifier'):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,96}', value):
-        raise ValueError('invalid_identifier')
+        raise ValueError(error)
     return value
+
+
+def assign_random_splits(samples, seed):
+    hashes = sorted({record['sha256'] for record in samples})
+    if len(hashes) < 3:
+        raise ValueError('three_distinct_samples_required')
+    random.Random(seed).shuffle(hashes)
+    held_out = max(1, round(len(hashes) * 0.15))
+    assignments = dict.fromkeys(hashes, 'train')
+    assignments.update(dict.fromkeys(hashes[:held_out], 'test'))
+    assignments.update(dict.fromkeys(hashes[held_out:2 * held_out], 'val'))
+    for record in samples:
+        record['split'] = assignments[record['sha256']]
+
+
+def job_name(directory):
+    request_path = directory / 'request.json'
+    request = json.loads(request_path.read_text()) if request_path.exists() else {}
+    if request.get('display_name'):
+        return request['display_name']
+    timestamp = (request_path if request_path.exists() else directory).stat().st_mtime
+    date = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
+    return f"D405 焊缝 · {request.get('source_dataset', '历史训练')} · {date}"
 
 
 def contained(root, path):
@@ -100,7 +125,7 @@ class ModelWorkbench:
             return status
 
     def source(self, dataset):
-        path = contained(self.datasets, identifier(dataset))
+        path = contained(self.datasets, identifier(dataset, 'invalid_dataset_id'))
         from d405_seam_tracking.dataset import load_index
         root, index = load_index(path / 'index.json')
         manifest = json.loads((path / 'samples/result_manifest.json').read_text())
@@ -109,7 +134,7 @@ class ModelWorkbench:
         return root, index
 
     def labels(self, dataset):
-        path = self.root / 'labels' / identifier(dataset) / 'current.json'
+        path = self.root / 'labels' / identifier(dataset, 'invalid_dataset_id') / 'current.json'
         return json.loads(path.read_text()) if path.exists() else {'revision': None, 'samples': {}}
 
     def listing(self):
@@ -126,8 +151,8 @@ class ModelWorkbench:
             state = json.loads(p.read_text())
             if state.get('status') in ('queued', 'running') and p.parent.name != self.job:
                 state = dict(state, status='interrupted', error='owner_process_not_running; create_new_job')
-            jobs.append(dict(state, id=p.parent.name))
-        return {'datasets': datasets, 'jobs': jobs}
+            jobs.append(dict(state, id=p.parent.name, display_name=job_name(p.parent)))
+        return {'datasets': datasets, 'jobs': jobs, 'supports_quality_override': True}
 
     def sample(self, p):
         import cv2
@@ -150,6 +175,7 @@ class ModelWorkbench:
         labels = self.labels(p['dataset'])
         return {'dataset': p['dataset'], 'number': number, 'count': len(index['samples']),
                 'source_sha256': digest(root / 'index.json'), 'raw_sha256': record['sha256'],
+                'group': labels.get('group') or next((entry['group'] for entry in labels['samples'].values() if entry.get('group')), ''),
                 'revision': labels['revision'], 'label': labels['samples'].get(str(number)),
                 'image_chunk': encoded[part*400000:(part+1)*400000], 'part': part, 'image_parts': parts,
                 'width': image.shape[1], 'height': image.shape[0]}
@@ -165,18 +191,23 @@ class ModelWorkbench:
         label = p['annotation']
         if len(json.dumps(label)) > 100_000: raise ValueError('annotation_too_large')
         validate_label(label, read_sample(root, rec))
-        group = identifier(p['group'])
-        if p['split'] not in ('train', 'val', 'test'): raise ValueError('invalid_split')
+        group = p.get('group')
+        group = group.strip() if isinstance(group, str) else ''
+        if not group or len(group) > 96 or not group.isprintable():
+            raise ValueError('invalid_scene_group')
+        if p.get('split', 'unassigned') not in ('train', 'val', 'test', 'unassigned'): raise ValueError('invalid_split')
         with self.lock:
             labels = self.labels(p['dataset'])
             if labels['revision'] != p.get('revision'): raise ValueError('labels_changed_reload_sample')
-            labels['samples'][str(number)] = {'annotation': label, 'group': group, 'split': p['split']}
+            if 'split' not in p:
+                labels['group'] = group
+            labels['samples'][str(number)] = {'annotation': label, 'group': group, 'split': p.get('split', 'unassigned')}
             labels['source_sha256'] = p['source_sha256']
             labels['revision'] = uuid.uuid4().hex
             folder = self.root / 'labels' / p['dataset']; folder.mkdir(parents=True, exist_ok=True)
             write_json(folder / (labels['revision'] + '.json'), labels)
             write_json(folder / 'current.json', labels)
-        return {'revision': labels['revision'], 'saved': True}
+        return {'revision': labels['revision'], 'saved': True, 'labelled': len(labels['samples'])}
 
     def train(self, p):
         import shutil
@@ -187,15 +218,23 @@ class ModelWorkbench:
         root, index = self.source(p['dataset']); labels = self.labels(p['dataset'])
         if labels.get('source_sha256') != digest(root / 'index.json'): raise ValueError('labels_stale_or_missing')
         if len(labels['samples']) != len(index['samples']): raise ValueError('annotate_all_samples_first')
+        name = p.get('display_name', '')
+        if not isinstance(name, str) or len(name.strip()) > 80 or (name.strip() and not name.strip().isprintable()):
+            raise ValueError('invalid_model_name')
         epochs = p.get('epochs', 24)
         if type(epochs) is not int or not 1 <= epochs <= 100: raise ValueError('epochs_must_be_1_to_100')
         if index.get('synthetic'): raise ValueError('synthetic_training_not_allowed_from_console')
+        split_group = p.get('split_group', 'capture_segment')
+        if split_group not in ('sha256', 'capture_segment'):
+            raise ValueError('unsupported_training_split_group')
         frozen = copy.deepcopy(index)
         for i, rec in enumerate(frozen['samples']):
             entry = labels['samples'][str(i)]
-            rec.update(annotation=entry['annotation'], split=entry['split'], capture_segment=entry['group'])
+            rec.update(annotation=entry['annotation'], split=entry['split'], capture_segment=labels.get('group', entry['group']) if split_group == 'sha256' else entry['group'])
             validate_label(rec['annotation'], read_sample(root, rec))
-        training_split_status(frozen['samples'], 'capture_segment')
+        if split_group == 'sha256':
+            assign_random_splits(frozen['samples'], labels['source_sha256'])
+        training_split_status(frozen['samples'], split_group)
         raw_splits = {}
         for rec in frozen['samples']:
             if raw_splits.setdefault(rec['sha256'], rec['split']) != rec['split']:
@@ -220,7 +259,7 @@ class ModelWorkbench:
         cfg.update(checkpoint=str(out / 'baseline.pt'))
         (out / 'baseline.yaml').write_text(yaml.safe_dump(cfg))
         write_json(out / 'request.json', {'schema': 'model_training_v1', 'epochs': epochs,
-                   'source_dataset': p['dataset'], 'source_sha256': digest(root / 'index.json'),
+                   'display_name': name.strip(), 'split_group': split_group, 'source_dataset': p['dataset'], 'source_sha256': digest(root / 'index.json'),
                    'labels_revision': labels['revision'], 'base_sha256': digest(self.base),
                    'runtime_mode': self.config.get('vision', {}).get('runtime_mode', 'a'),
                    'dataset_sha256': digest(out / 'dataset/index.json'), 'encoder_sha256': digest(out / 'encoder.safetensors')})
@@ -233,7 +272,7 @@ class ModelWorkbench:
         except Exception as error:
             self.log.close(); self.log = None
             write_json(out / 'status.json', {'status': 'failed', 'error': str(error)}); raise
-        return {'job_id': job}
+        return {'job_id': job, 'display_name': job_name(out)}
 
     def cancel(self, p):
         with self.lock:
@@ -249,12 +288,29 @@ class ModelWorkbench:
             self.snapshot()
         return {'cancelled': True}
 
+    def configured_name(self):
+        pointer = self.root / 'active.json'
+        if not pointer.exists():
+            return 'D405 焊缝 · 默认模型'
+        active = json.loads(pointer.read_text())
+        if active.get('display_name'):
+            return active['display_name']
+        if active.get('job_id'):
+            directory = contained(self.root / 'jobs', identifier(active['job_id']))
+            if directory.is_dir():
+                return job_name(directory)
+        return 'D405 焊缝 · 历史配置'
+
     def activate(self, p):
-        """Only verified jobs; atomically select immutable config for next explicit start."""
+        """Select the verified artifact for the next explicit start."""
         if self.snapshot()['running']: raise ValueError('stop_training_first')
         job = identifier(p['job_id']); out = contained(self.root / 'jobs', job)
         status = json.loads((out / 'status.json').read_text())
-        if status.get('status') != 'completed' or not status.get('eligible'): raise ValueError('candidate_not_eligible')
+        if status.get('status') != 'completed':
+            raise ValueError('candidate_not_eligible')
+        override = status.get('eligible') is False and p.get('confirm_quality_override') is True
+        if status.get('eligible') is not True and not override:
+            raise ValueError('candidate_not_eligible')
         report = json.loads((out / 'verification.json').read_text())
         if digest(out / 'verification.json') != status['verification_sha256']: raise ValueError('verification_changed')
         if digest(self.base) != report['base_sha256']: raise ValueError('baseline_config_changed')
@@ -277,9 +333,11 @@ class ModelWorkbench:
         (revision / 'previous.yaml').write_text(yaml.safe_dump(cfg))
         old = {'config': str((revision / 'previous.yaml').relative_to(self.root)),
                'config_sha256': digest(revision / 'previous.yaml'), 'base_sha256': digest(self.base),
-               'model_sha256': cfg['checkpoint_sha256']}
-        active = {'job_id': job, 'config': str(candidate.relative_to(self.root)), 'config_sha256': digest(candidate),
+               'model_sha256': cfg['checkpoint_sha256'], 'display_name': self.configured_name()}
+        active = {'job_id': job, 'display_name': job_name(out), 'config': str(candidate.relative_to(self.root)), 'config_sha256': digest(candidate),
                   'base_sha256': digest(self.base), 'model_sha256': report['model_sha256'], 'previous': old}
+        if override:
+            active.update(quality_override=True, blocking_reasons=report['blocking_reasons'])
         write_json(revision / 'selection.json', active)
         write_json(previous, active)
         return {'configured_for_next_start': True, 'model_sha256': active['model_sha256']}
@@ -300,7 +358,7 @@ class ModelWorkbench:
         with self.lock:
             if action == 'model.list':
                 cfg = yaml.safe_load(selected_config(self.config, self.base).read_text())
-                return dict(self.listing(), configured_model_sha256=cfg.get('checkpoint_sha256'))
+                return dict(self.listing(), configured_model_name=self.configured_name(), configured_model_sha256=cfg.get('checkpoint_sha256'))
             return getattr(self, action.split('.')[1])(parameters)
 
     def close(self):

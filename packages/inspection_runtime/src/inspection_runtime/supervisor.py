@@ -19,6 +19,16 @@ ROOT = project_root()
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?", 1)[0].startswith("/stream/"):
+            preview = getattr(self.server, "d405_preview", None)
+            if preview is None:
+                self.send_error(503)
+            else:
+                preview.serve(self)
+            return
+        super().do_GET()
+
     def log_message(self, *_):
         pass
 
@@ -125,6 +135,9 @@ def main():
         launch("hardware", hardware)
         launch("operations", ["ros2", "run", "inspection_operations", "operations_node"])
         launch("bridge", ["ros2", "launch", "agv_bridge", "tank_inspection.launch.py", "config:=" + str(runtime / "bridge.yaml")])
+        if config["hardware"].get("start_d405", True):
+            from inspection_runtime.d405_preview import D405Preview
+            server.d405_preview = D405Preview()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         server_started = True
         addresses = subprocess.run(["ip", "-j", "-4", "address", "show"], capture_output=True, text=True, check=True)
@@ -142,6 +155,8 @@ def main():
     finally:
         # Operations flushes its recorder before camera streams are stopped.
         errors = []
+        if getattr(server, "d405_preview", None) is not None:
+            server.d405_preview.close()
         for name in ("operations", "bridge", "hardware"):
             if name in processes:
                 try:

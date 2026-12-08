@@ -58,7 +58,7 @@ def training_labels(annotation, shape, ignore_boundary_pixels=0, allow_synthetic
 def training_split_status(records, group_key='session'):
     if group_key == 'session':
         return split_check(records)
-    if group_key != 'capture_segment':
+    if group_key not in ('capture_segment', 'sha256'):
         raise ValueError('unsupported_training_split_group')
     groups = {}
     for record in records:
@@ -66,7 +66,7 @@ def training_split_status(records, group_key='session'):
         if not group or record['split'] not in ('train', 'val', 'test', 'unassigned'):
             raise ValueError('invalid_capture_segment_split')
         if groups.setdefault(group, record['split']) != record['split']:
-            raise ValueError('capture_segment_leaks_across_splits')
+            raise ValueError('same_raw_sample_leaks_across_splits' if group_key == 'sha256' else 'capture_segment_leaks_across_splits')
     return dict(session_count=len({r['session'] for r in records}), group_key=group_key,
                 group_count=len(groups), independent_generalization_sufficient=False)
 

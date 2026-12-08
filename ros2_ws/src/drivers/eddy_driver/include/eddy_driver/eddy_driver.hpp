@@ -27,14 +27,16 @@ public:
   static constexpr uint8_t CMD_SET_FREQUENCY = 0x02;
   static constexpr uint8_t CMD_QUERY_AMPLITUDE = 0x11;
   static constexpr uint8_t CMD_QUERY_FREQUENCY = 0x12;
+  static constexpr uint8_t CMD_DDS_SELF_TEST = 0x13;
   static constexpr uint8_t RESP_SET_AMPLITUDE = 0x81;
   static constexpr uint8_t RESP_SET_FREQUENCY = 0x82;
+  static constexpr uint8_t RESP_DDS_SELF_TEST = 0x93;
   static constexpr uint8_t RESP_ERROR = 0xE0;
 
   // STM32 固件会将设置值限制在这些实际生效范围内。
   static constexpr uint32_t kMinAmplitude = 1;
   static constexpr uint32_t kMaxAmplitude = 800;
-  static constexpr uint32_t kMinFrequency = 5;
+  static constexpr uint32_t kMinFrequency = 0;
   static constexpr uint32_t kMaxFrequency = 216000000;
 
   struct AdcFrame
@@ -65,6 +67,8 @@ public:
     const std::string & device,
     int baud = 4000000,
     std::size_t queue_capacity = 256);
+  bool connect_udp(const std::string & host_ip, const std::string & device_ip,
+                   std::size_t queue_capacity = 256);
 
   void disconnect();
   bool is_connected() const;
@@ -72,8 +76,8 @@ public:
   // 带超时的阻塞等待。帧按 FIFO 顺序逐个取出。
   bool wait_for_frame(AdcFrame & frame, int timeout_ms);
 
-  // 线程安全的 STM32 命令发送。
-  bool send_command(uint8_t cmd, uint32_t value = 0);
+  // Serializes requests and waits for the matching reply (including E0).
+  bool send_command(uint8_t cmd, uint32_t value = 0, StatusFrame * reply = nullptr);
 
   uint32_t current_amplitude() const;
   uint32_t current_frequency() const;
@@ -86,7 +90,7 @@ public:
 
 private:
   bool open_serial(const std::string & device, int baud);
-  void close_serial();
+  void start_receiver(std::size_t queue_capacity);
 
   void receive_loop();
   void parse_stream(std::vector<uint8_t> & raw_buf);
@@ -96,6 +100,8 @@ private:
   void set_status(const StatusFrame & status);
 
   int fd_{-1};
+  bool udp_{false};
+  uint32_t device_ip_{0};
   std::atomic<bool> running_{false};
   std::thread receive_thread_;
 
@@ -107,6 +113,8 @@ private:
   std::size_t queue_capacity_{256};
 
   mutable std::mutex status_mutex_;
+  std::condition_variable status_cv_;
+  uint8_t pending_command_{0};
   StatusFrame latest_status_{};
   bool has_status_{false};
 

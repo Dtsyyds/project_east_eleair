@@ -15,18 +15,19 @@
     }
     if(p.action?.startsWith('vision.') && p.status==='failed')error=p.error||'视觉巡迹操作失败';
     if(actions.includes(p.action) && p.status==='completed')error='';
-    window.RobotVisionLink?.receive(p);
+    window.RobotVisionLink?.receive(p, value);
   }
   function render(connected,replayBusy) {
     const fresh=connected&&value&&performance.now()-received<3500;
     const busy=actions.some(a=>api.inFlight(a))||value?.busy;
     const status=value?.status;
-    $('vision-start').disabled=!fresh||!api.gate('vision.start').allowed||busy||replayBusy||['starting','running','stopping'].includes(status);
+    $('vision-start').disabled=!fresh||!api.gate('vision.start').allowed||busy||replayBusy||['starting','stopping'].includes(status)||
+      (status==='running'&&value.capture_only)||!window.RobotVisionLink?.canStart();
     $('vision-capture-start').disabled=!fresh||!api.gate('vision.capture_start').allowed||busy||replayBusy||['starting','running','stopping'].includes(status);
-    $('vision-stop').disabled=!fresh||!api.gate('vision.stop').allowed||busy||!['starting','running','failed'].includes(status);
+    $('vision-stop').disabled=!fresh||!api.gate('vision.stop').allowed||api.inFlight('vision.stop')||(!['starting','running','failed'].includes(status)&&!window.RobotVisionLink?.active());
     $('vision-save').disabled=!fresh||!api.gate('vision.save_sample').allowed||busy||status!=='running'||!value?.diagnostics_fresh;
-    $('vision-start').textContent=status==='starting'?'正在启动…':'启动视觉巡迹';
-    $('vision-stop').textContent=status==='stopping'?'正在停止…':value?.capture_only?'停止图片采集':'停止视觉巡迹';
+    $('vision-start').textContent=status==='starting'?'正在启动…':'启动视觉循迹';
+    $('vision-stop').textContent=status==='stopping'?'正在停止…':value?.capture_only?'停止图片采集':'停止视觉循迹';
     $('vision-save').textContent=api.inFlight('vision.save_sample')?'正在保存…':value?.capture_only?'保存一组原图':'保存实验样本';
     const sample=value?.sample;
     let message=!connected?'连接断开；巡迹运行状态待确认':!api.gate('vision.start').allowed?'板端未提供视觉巡迹操作能力':!fresh?'等待当前巡迹运行状态':
@@ -45,7 +46,7 @@
     for(const [id,action] of [['vision-start','vision.start'],['vision-capture-start','vision.capture_start'],['vision-stop','vision.stop'],['vision-save','vision.save_sample']]) {
       $(id).onclick=()=>{
         error='';
-        if(action==='vision.start'&&window.RobotVisionLink)window.RobotVisionLink.start(()=>api.send(action,{}));
+        if(action==='vision.start'&&window.RobotVisionLink)window.RobotVisionLink.start(()=>api.send(action,{}),value?.status==="running"&&!value.capture_only);
         else if(action==='vision.stop'&&window.RobotVisionLink)window.RobotVisionLink.stop(()=>api.send(action,{}));
         else api.send(action,{});
       };
@@ -112,8 +113,13 @@
     if(canvas.height!==source.height)canvas.height=source.height;
     context.clearRect(0,0,canvas.width,canvas.height);
     const r=value?.diagnostics?.tracking_error_reference;
-    if(!shown||stale||!value||performance.now()-received>=3500||value.status!=='running'||!value.diagnostics_fresh) {
-      label.textContent='参考线未显示：等待新鲜画面和运行中的巡迹参考参数';return;
+    if (!value || value.status !== 'running') {
+      label.textContent = value?.status === 'starting' ? '参考中线：视觉循迹正在启动' : '启动视觉循迹后显示黄色参考中线';
+      return;
+    }
+    if (!shown || stale || performance.now() - received >= 3500 || !value.diagnostics_fresh) {
+      label.textContent = '参考中线：等待实时彩色帧和本次循迹参数';
+      return;
     }
     if(!r||!['image_width','image_height','reference_x','reference_y','reference_dx_dy','heading_y_min','heading_y_max'].every(k=>Number.isFinite(r[k]))||
        r.image_width<=0||r.image_height<=0||r.reference_x<0||r.reference_x>=r.image_width||
@@ -155,5 +161,5 @@
     window.RobotVisionLink?.reset();
     candidateRequests.clear();pressedRequests.clear();selectionSession=null;
     const canvas=$('depth_camera-reference');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);},
-    timeout:()=>{error='操作响应超时，结果未知；正在查询状态，请勿重复操作';},snapshot:()=>value});
+    timeout:()=>{error='操作响应超时，结果未知；正在查询状态，请勿重复操作';},fresh:()=>!!value&&performance.now()-received<3500,snapshot:()=>value});
 })();

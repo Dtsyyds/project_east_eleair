@@ -14,6 +14,7 @@ import json
 import mimetypes
 from pathlib import Path
 import signal
+import time
 from urllib.parse import unquote, urlsplit
 
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
@@ -154,6 +155,7 @@ class RobotGateway:
                  web_root=WEB_ROOT, public_ws_port=9001):
         self.web_root = Path(web_root).resolve()
         self.public_ws_port = public_ws_port
+        self.camera_http_port = http_port
         self.routes = {'/ws/inspection': f'ws://127.0.0.1:{camera_port}/',
                        '/ws/robot': f'ws://127.0.0.1:{robot_port}/ws'}
         # 统一入口的根路径和 /ws 仍可作为相机协议别名。
@@ -170,13 +172,14 @@ class RobotGateway:
             'time': datetime.now().astimezone().isoformat(timespec='milliseconds'),
             'event': event, **fields}, ensure_ascii=False), flush=True)
 
-    async def forward(self, source, destination, source_name, destination_name, timeout, stats):
+    async def forward(self, source, destination, source_name, destination_name, timeout, stats, robot_uplink=False):
         direction = f'{source_name}_to_{destination_name}'
         loop = asyncio.get_running_loop()
         try:
             async for packet in source:
                 size = len(packet.encode('utf-8')) if isinstance(packet, str) else len(packet)
                 started = loop.time()
+                received_ns = time.monotonic_ns() if robot_uplink else 0
                 try:
                     await asyncio.wait_for(destination.send(packet), timeout=timeout)
                 except asyncio.TimeoutError:
@@ -186,6 +189,18 @@ class RobotGateway:
                 except ConnectionClosed as error:
                     return {**connection_end(destination_name, error), 'direction': direction}
                 elapsed = loop.time() - started
+                if robot_uplink and isinstance(packet,str) and len(packet)<=16384 and '"safety.stop"' in packet:
+                    forwarded_ns = time.monotonic_ns()
+                    try:
+                        data = json.loads(packet)['payload']
+                        rid = data['request_id']
+                        if data['action']=='safety.stop' and isinstance(rid,str) and 0<len(rid)<=128:
+                            # The packet is already forwarded. File logging never delays a stop.
+                            loop.run_in_executor(None,lambda r=rid,a=received_ns,b=forwarded_ns:
+                                self.record('software_stop_forwarded',request_id=r,clock='RDK CLOCK_MONOTONIC ns',
+                                            received_ns=str(a),forwarded_ns=str(b)))
+                    except (ValueError,TypeError,KeyError):
+                        pass
                 stats['messages'] += 1
                 stats['bytes'] += size
                 stats['max_send_ms'] = max(stats['max_send_ms'], round(elapsed * 1000))
@@ -247,7 +262,8 @@ class RobotGateway:
             body = ('"use strict";(()=>{const h=location.hostname.includes(":")?"["+location.hostname+"]":location.hostname;'
                     'const b=(location.protocol==="https:"?"wss://":"ws://")+h+":"+'
                     + json.dumps(str(self.public_ws_port)) + ';'
-                    'window.RobotConnectionDefaults=Object.freeze({unified:true,'
+                    'window.RobotConnectionDefaults=Object.freeze({unified:true,d405PreviewPort:'
+                    + json.dumps(self.camera_http_port) + ','
                     'inspection:b+"/ws/inspection",robot:b+"/ws/robot"});})();').encode()
             return HTTPStatus.OK, [('Content-Type', 'application/javascript'),
                                    ('Cache-Control', 'no-store')], body
@@ -297,7 +313,7 @@ class RobotGateway:
                                        downstream_timeout, totals['upstream_to_browser']) if path == '/ws/robot'
                           else self.inspection_downstream(upstream, browser, totals['upstream_to_browser'], connection_id, path))
             tasks = [asyncio.create_task(self.forward(browser, upstream, 'browser', 'upstream',
-                                                     CONTROL_SEND_TIMEOUT, totals['browser_to_upstream'])),
+                                                     CONTROL_SEND_TIMEOUT, totals['browser_to_upstream'],robot_uplink=path=='/ws/robot')),
                      asyncio.create_task(downstream)]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             endings = [task.result() for task in tasks if task in done]
