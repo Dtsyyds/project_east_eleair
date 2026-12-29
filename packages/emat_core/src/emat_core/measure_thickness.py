@@ -179,7 +179,7 @@ def analyse(
     analytic = fft([v * h for v, h in zip(spectrum, analytic_filter)], inverse=True)[:len(signal)]
     envelope = moving_average([abs(v) for v in analytic])
     if max(envelope) <= 10:
-        raise ValueError("no valid echo was detected")
+        raise ValueError("未检出有效超声回波，无法计算厚度")
 
     mm_per_sample = sound_speed / (2.0 * sample_rate) * 1000.0
     min_lag = max(1, round(1.5 / mm_per_sample))

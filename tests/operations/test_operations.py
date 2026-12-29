@@ -104,7 +104,17 @@ def test_unknown_action_and_profile_rejected(controller):
     assert ops.recorder is None
 
 
-def test_measure_protocol_and_algorithm(controller, tmp_path, monkeypatch):
+@pytest.mark.parametrize("start_reply,clear_reply,continuous,error_text", [
+    (b"\x01", b"\x02", False, None),
+    (b"\x01", b"\x00", False, "清零应答不符，期望 02，收到 00"),
+    (b"\x01", b"\x01", False, "清零应答不符，期望 02，收到 01"),
+    (b"\x01\x00", b"\x02", False, "启动应答后又收到 1 个字节"),
+    (b"\x01", b"\x02\x00", False, "清零应答后又收到 1 个字节"),
+    (b"", b"\x02", False, "启动应答超时"),
+    (b"\x01", b"", False, "清零应答超时"),
+    (b"\x01", b"\x02", True, "未发送启动命令"),
+])
+def test_measure_protocol_and_algorithm(controller, tmp_path, monkeypatch, start_reply, clear_reply, continuous, error_text):
     import serial
     ops, events, live = controller
     port_path = tmp_path / "emat"
@@ -113,6 +123,13 @@ def test_measure_protocol_and_algorithm(controller, tmp_path, monkeypatch):
     data = [round(127 + 80 * math.sin(2 * math.pi * i / 12) *
                   sum(math.exp(-((i - center) / 20)**2) for center in range(300, 2000, 250))) for i in range(2000)]
     writes, published = [], []
+    pending = bytearray(b"\x01\x00")
+    quiet_checks = []
+    def pause(ms):
+        if ms == 300:
+            if not quiet_checks or continuous:
+                pending.extend(b"\x00\x02")  # A delayed opening burst, not a reply.
+            quiet_checks.append(ms)
     class Port:
         def __init__(self, *a, **kw):
             self.samples = iter(data)
@@ -120,23 +137,43 @@ def test_measure_protocol_and_algorithm(controller, tmp_path, monkeypatch):
             return self
         def __exit__(self, *_):
             pass
+        @property
+        def in_waiting(self):
+            return len(pending)
+        def reset_input_buffer(self):
+            pending.clear()
         def write(self, payload):
             writes.append(payload)
-            self.command = payload
+            if payload == b"\x81\x01":
+                pending.extend(start_reply)
+            elif payload == b"\x01":
+                pending.extend(clear_reply)
+            else:
+                pending.append(next(self.samples))
             return len(payload)
         def flush(self):
             pass
         def read(self, n):
-            if self.command == b"\x81\x01":
-                return b"\x01"
-            if self.command == b"\x01":
-                return b"\x02"
-            return bytes([next(self.samples)])
+            result = bytes(pending[:n])
+            del pending[:n]
+            return result
     monkeypatch.setattr(serial, "Serial", Port)
-    monkeypatch.setattr(ops.serial_api, "pause", lambda _: None)
+    monkeypatch.setattr(ops.serial_api, "pause", pause)
     ops.publish_ultrasound = lambda samples, rate: published.append((samples, rate))
     ops.handle(request("emat.measure"))
     result = wait_result(events, "test")
+    assert len(quiet_checks) >= 2
+    if error_text:
+        assert result["status"] == "failed", result
+        assert error_text in result["measurement"]["message"]
+        assert "thickness_mm" not in result["measurement"]
+        assert not published
+        assert b"\x00" not in writes
+        if continuous:
+            assert not writes
+        if start_reply != b"\x01":
+            assert b"\x01" not in writes
+        return
     assert result["status"] == "completed", result
     measure = result["measurement"]
     assert abs(measure["thickness_mm"] - 10.125) < .1

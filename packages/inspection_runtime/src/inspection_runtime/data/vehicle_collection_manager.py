@@ -107,7 +107,7 @@ def _planned_bandwidth(args: argparse.Namespace) -> dict[str, Any]:
         "mapping": 0.05 if getattr(args, "record_mapping", False) else 0.0,
         "mid360": 20.0 if args.record_mid360 else 0.0,
         "d405": 70.0 if args.record_d405 else 0.0,
-        "eddy": 0.05 if args.record_eddy else 0.0,
+        "eddy": 0.35 if args.record_eddy else 0.0,
         "front_video": args.video_bitrate_mbps / 8.0 if args.record_front_video else 0.0,
         "front_raw_burst": (4096 * 3072 * 3 * 10 / 1_000_000)
         if args.record_front_raw_burst and args.raw_burst_mode == "full" else 0.0,
@@ -363,14 +363,14 @@ def initialize(args: argparse.Namespace) -> int:
         },
         eddy_capture_profile={
             "device": args.eddy_device,
-            "recorded_topic": args.eddy_channel_mean_topic,
-            "recorded_type": "eddy_driver/msg/EddyChannelMean",
-            "raw_frame_topic": "/eddy/data" if args.collection_profile == "mapping_eddy" else None,
-            "raw_frame_type": ("eddy_driver/msg/EddyFrame"
-                               if args.collection_profile == "mapping_eddy" else None),
-            "record_raw_frame": args.collection_profile == "mapping_eddy",
-            "record_status": args.collection_profile == "mapping_eddy",
-            "fields": ["header", "channel_mean"],
+            "recorded_topic": "/eddy/data",
+            "recorded_type": "eddy_driver/msg/EddyFrame",
+            "channel_mean_topic": args.eddy_channel_mean_topic,
+            "raw_frame_topic": "/eddy/data" if args.record_eddy else None,
+            "raw_frame_type": "eddy_driver/msg/EddyFrame" if args.record_eddy else None,
+            "record_raw_frame": args.record_eddy,
+            "record_status": args.record_eddy,
+            "fields": ["header", "sequence", "data", "channel_mean"],
         },
         mapping_capture_profile={
             "attach_to_existing_mapping": args.attach_to_existing_mapping,
@@ -433,10 +433,11 @@ def inventory(args: argparse.Namespace) -> int:
         name: kind for name, kind in topics.items()
         if kind == "eddy_driver/msg/EddyChannelMean"
     }
-    if mapping_profile and topics.get("/eddy/data") == "eddy_driver/msg/EddyFrame":
-        eddy["/eddy/data"] = topics["/eddy/data"]
-    if mapping_profile and topics.get("/eddy/status") == "eddy_driver/msg/EddyStatus":
-        eddy["/eddy/status"] = topics["/eddy/status"]
+    for name, kind in (("/eddy/data", "eddy_driver/msg/EddyFrame"),
+                       ("/eddy/status", "eddy_driver/msg/EddyStatus"),
+                       ("/eddy/link_status", "eddy_driver/msg/EddyLinkStatus")):
+        if topics.get(name) == kind:
+            eddy[name] = kind
     mapping_sources = {
         name: topics[name] for name in ("/cloud_registered", "/path", "/aft_mapped_to_init")
         if name in topics
@@ -607,7 +608,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tracker-config", required=True)
     p.add_argument("--tracker-reference", required=True)
     p.add_argument("--mid360-config", required=True)
-    p.add_argument("--mid360-interface", default="eth0")
+    p.add_argument("--mid360-interface", default="eth1")
     p.add_argument("--mid360-host-ip", default="192.168.2.100")
     p.add_argument("--mid360-ip", default="192.168.2.3")
     p.add_argument("--eddy-device", default="/dev/eddy")

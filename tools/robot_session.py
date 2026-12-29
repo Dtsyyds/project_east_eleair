@@ -281,7 +281,17 @@ def main(argv=None):
     args = arguments(argv)
     print(f'底盘 ROS 工作区：{args.chassis_workspace.resolve()}', flush=True)
     print('微小障碍防护：' + (str(args.micro_obstacle_config.resolve()) if args.micro_obstacle_config else '关闭'), flush=True)
-    os.environ.update(ROS_DOMAIN_ID=str(args.domain), ROS_LOCALHOST_ONLY='0',
+    # Keep the integrated S100P ROS graph on the board, even with Wi-Fi
+    # and the lidar link attached. HTTP, WebSocket and sensor sockets stay external.
+    local_ros = (args.platform == 's100p' and not args.no_camera and
+                 args.camera_mode == 'all' and os.environ.get('ROBOT_ROS_NETWORK') != '1')
+    if local_ros:
+        profile = ROOT / 'config/communication/fastdds_robot_local.xml'
+        if not profile.is_file():
+            raise SystemExit(f'缺少本机 Fast DDS 配置 {profile}')
+        os.environ['FASTRTPS_DEFAULT_PROFILES_FILE'] = str(profile)
+        print('整车 ROS 仅在本机通信，网页仍可远程访问', flush=True)
+    os.environ.update(ROS_DOMAIN_ID=str(args.domain), ROS_LOCALHOST_ONLY='1' if local_ros else '0',
                       RMW_IMPLEMENTATION='rmw_fastrtps_cpp', FIELD_DATA_ROOT=str(args.data_root.resolve()),
                       INSPECTION_PLATFORM=args.platform)
     # 原相机配置也是 domain 77；其他域必须显式对齐，不能只改一半。

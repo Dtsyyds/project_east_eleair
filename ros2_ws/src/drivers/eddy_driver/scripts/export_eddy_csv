@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Export every recorded /eddy/data group, using the device client's raw CSV layout."""
+import argparse
+import os
+import sys
+from pathlib import Path
+
+import rosbag2_py
+from rclpy.serialization import deserialize_message
+from eddy_driver.msg import EddyFrame
+from eddy_client import CSVRecorder
+
+
+def export(bag, output):
+    topic = "/eddy/data"
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id="mcap"),
+                rosbag2_py.ConverterOptions("", ""))
+    if not any(t.name == topic and t.type == "eddy_driver/msg/EddyFrame"
+               for t in reader.get_all_topics_and_types()):
+        raise ValueError(f"{bag} 缺少原始话题 {topic}")
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[topic]))
+    if not reader.has_next():
+        raise ValueError(f"{topic} 没有已录制的采样帧")
+    recorder = CSVRecorder(output)  # Exclusive create, with the reference header and BOM.
+    n_groups = 0
+    try:
+        try:
+            while reader.has_next():
+                _, payload, _ = reader.read_next()
+                frame = deserialize_message(payload, EddyFrame)
+                if (frame.samples_per_channel, frame.channel_count, len(frame.data)) != (20, 8, 160):
+                    raise ValueError(f"第 {n_groups // 20 + 1} 帧维度错误")
+                groups = (frame.data[i:i+8] for i in range(0, 160, 8))
+                recorder.write(groups, n_groups)
+                n_groups += 20
+        finally:
+            recorder.close()
+    except BaseException:
+        os.unlink(output)
+        raise
+    return n_groups
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bag", type=Path, help="MCAP bag directory or single .mcap file")
+    parser.add_argument("output", type=Path, help="new CSV path")
+    args = parser.parse_args()
+    try:
+        print(f"已导出 {export(args.bag, args.output)} 组八通道原始 mV")
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

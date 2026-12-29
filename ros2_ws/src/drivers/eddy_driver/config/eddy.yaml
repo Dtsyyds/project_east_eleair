@@ -18,10 +18,14 @@ eddy_driver_node:
     # 低速的监控/查询循环。原始 ADC 帧不受定时器限制；
     # 每收到一个完整帧都会尽快发布。
     status_publish_rate: 1.0
-    settings_query_rate: 1.0
+    # 0 = 启动只查一次幅值和频率。纯接收模式完全禁止控制发送。
+    settings_query_rate: 0.0
+    receive_only: false
+    command_timeout_ms: 2000
 
     data_topic: /eddy/data
-    # 车辆 MCAP 只记录该精简话题，不记录 /eddy/data 的 160 点原始数组。
+    # /eddy/data 保存原始 160 点，channel_mean 供预览或低带宽订阅。
     channel_mean_topic: /eddy/channel_mean
     status_topic: /eddy/status
+    link_status_topic: /eddy/link_status
     command_topic: /eddy/cmd
