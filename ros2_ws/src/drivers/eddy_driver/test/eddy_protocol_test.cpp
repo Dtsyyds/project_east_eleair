@@ -4,6 +4,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <termios.h>
+#include <limits>
 #include <unistd.h>
 
 #include <algorithm>
@@ -80,7 +82,7 @@ static void serial_test()
   Driver d;
   check(d.connect(ptsname(master)), "driver open PTY");
   Driver::StatusFrame error{};
-  auto first=std::async(std::launch::async,[&]{return d.send_command(0x12, 42, &error);});
+  auto first=std::async(std::launch::async,[&]{return d.send_command(0x12, 0, &error);});
   expect_request(master,control(0x12,0));
   auto next=std::async(std::launch::async,[&]{return d.send_command(0x13);});
   send_bytes(master,control(0x11,400));
@@ -117,6 +119,114 @@ static void serial_test()
   d.disconnect();close(master);
 }
 
+// Exercise a continuous acquisition at the firmware's nominal frame cadence on a PTY.
+static void continuous_serial_test()
+{
+  const int master = posix_openpt(O_RDWR | O_NOCTTY);
+  check(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "create stream PTY");
+  Driver driver;
+  check(driver.connect(ptsname(master), 4000000, 64), "open stream PTY");
+  const int slave = open(ptsname(master), O_RDONLY | O_NOCTTY);
+  termios tty{};
+  check(slave >= 0 && tcgetattr(slave, &tty) == 0, "get tty settings");
+  check(cfgetispeed(&tty) == B4000000 && cfgetospeed(&tty) == B4000000 &&
+        (tty.c_cflag & (CSIZE | PARENB | CSTOPB | CRTSCTS)) == CS8 &&
+        !(tty.c_iflag & (IXON | IXOFF | IXANY)), "expected 4 Mbaud 8N1 without flow control");
+  close(slave);
+
+  constexpr unsigned frames = 1000;
+  const Bytes adc = samples();
+  auto producer = std::async(std::launch::async, [&] {
+    const auto start = std::chrono::steady_clock::now();
+    for (unsigned i = 0; i < frames; ++i) {
+      std::this_thread::sleep_until(start + i * 2ms);
+      send_bytes(master, adc);
+      if (i == 200) {
+        expect_request(master, control(0x02, 150000));
+        send_bytes(master, control(0x82, 149999));
+      }
+    }
+  });
+  Driver::StatusFrame reply{};
+  auto transaction = std::async(std::launch::async, [&] {
+    return driver.transact(0x02, 150000, reply);
+  });
+  for (unsigned i = 0; i < frames; ++i) {
+    Driver::AdcFrame frame{};
+    check(driver.wait_for_frame(frame, 1500) && frame.sequence == i, "missing stream frame");
+    for (unsigned group = 0; group < Driver::kSamples; ++group) {
+      for (unsigned channel = 0; channel < Driver::kChannels; ++channel) {
+        const auto offset = 2 + (group * 8 + channel) * 2;
+        const int u = adc[offset] + 256 * adc[offset + 1];
+        check(frame.channels[group][channel] == (u < 32768 ? u : u - 65536), "stream sample mismatch");
+      }
+    }
+  }
+  producer.get();
+  check(transaction.get() == Driver::CommandResult::Success && reply.value == 149999,
+        "request or readback lost while streaming");
+  check(driver.received_frames() == frames && !driver.dropped_frames(), "stream FIFO lost frames");
+
+  auto query = std::async(std::launch::async, [&] { return driver.transact(0x12, 0, reply); });
+  expect_request(master, control(0x12, 0));
+  // A truncated ADC candidate hides the E0 until the stale prefix expires.
+  send_bytes(master, {0x55, 0xaa, 0x30, 0x55, 0xaa, 0x30, 0xaa, 0xe0, 0x12, 4, 1, 6, 0x55});
+  send_bytes(master, adc);  // enough bytes to reject the truncated frame by its tail
+  check(query.get() == Driver::CommandResult::DeviceError &&
+        reply.error_stage == 4 && reply.hal_status == 1 && reply.detail == 6, "stale prefix recovery");
+  check(driver.current_frequency() == 149999, "E0 overwrote confirmed frequency");
+
+  auto missing = std::async(std::launch::async, [&] { return driver.transact(0x01, 400, reply); });
+  expect_request(master, control(0x01, 400));
+  check(missing.get() == Driver::CommandResult::Timeout && !reply.cmd, "no reply must time out");
+  pollfd unread{master, POLLIN, 0};
+  check(poll(&unread, 1, 10) == 0, "timed out setting was retransmitted");
+
+  auto unplug = std::async(std::launch::async, [&] { return driver.transact(0x11, 0, reply); });
+  expect_request(master, control(0x11, 0));
+  close(master);
+  check(unplug.get() == Driver::CommandResult::Disconnected && !driver.is_connected(),
+        "USB unplug mistaken for board reply");
+}
+
+static void wire_test()
+{
+  using namespace eddy_driver::wire;
+  Control packet{};
+  check(encode(SetFrequency, 125000, packet) &&
+        packet == Control{0xaa, 2, 0x48, 0xe8, 1, 0, 0x55}, "125 kHz example");
+  check(!encode(SetFrequency, 216000001, packet) && !encode(QueryFrequency, 42, packet) &&
+        !encode(SelfTest, 1, packet), "invalid requests");
+  check(encode(SetFrequency, kMaxFrequency, packet) &&
+        packet == Control{0xaa, 2, 0x00, 0xe6, 0xdf, 0x0c, 0x55}, "frequency limit");
+  check(!encode(SetAmplitude, 0, packet) && !encode(SetAmplitude, 801, packet) &&
+        !encode(0x99, 0, packet), "invalid command or amplitude");
+
+  Stream stream;
+  const uint8_t * frame{};
+  Bytes bytes(4096, 0xf1);
+  auto adc = ::samples();
+  adc[2] = 0; adc[3] = 0x80;
+  adc[4] = 0xff; adc[5] = 0x7f;
+  Bytes corrupt = adc;
+  corrupt[323] = 0x23;
+  // Use an otherwise unambiguous damaged frame when testing recovery.
+  std::fill(corrupt.begin() + 2, corrupt.begin() + 322, 0x24);
+  bytes.insert(bytes.end(), corrupt.begin(), corrupt.end());
+  bytes.push_back(0x55);
+  stream.append(bytes.data(), bytes.size());
+  check(stream.next(frame) == Kind::Partial, "corrupt ADC accepted");
+  for (size_t i = 1; i < adc.size(); ++i) {
+    if (i == 100) std::this_thread::sleep_for(300ms);
+    stream.append(adc.data() + i, 1);
+    check(stream.next(frame) == (i + 1 == adc.size() ? Kind::Sampling : Kind::Partial),
+          "bytewise parsing lost sync");
+  }
+  auto decoded = eddy_driver::wire::samples(frame);
+  check(stream.discarded_bytes() == 4096 + corrupt.size(), "resync byte count");
+  check(decoded[0][0] == -32768 && decoded[0][1] == 32767, "signed extremes clipped");
+}
+
 static sockaddr_in endpoint(const char *address,unsigned port)
 {
   sockaddr_in a{};a.sin_family=AF_INET;a.sin_port=htons(port);inet_pton(AF_INET,address,&a.sin_addr);
@@ -150,6 +260,8 @@ static void udp_test()
 
 int main()
 {
+  wire_test();
   serial_test();
+  continuous_serial_test();
   udp_test();
 }

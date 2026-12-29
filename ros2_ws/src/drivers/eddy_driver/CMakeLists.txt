@@ -19,10 +19,12 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/EddyChannelMean.msg"
   "msg/EddyStatus.msg"
   "msg/EddyCommand.msg"
+  "msg/EddyLinkStatus.msg"
   DEPENDENCIES std_msgs
 )
 
 add_library(eddy_driver_core SHARED
+  src/wire.cpp
   src/eddy_driver.cpp
 )
 
@@ -79,6 +81,8 @@ install(
   DIRECTORY launch config udev
   DESTINATION share/${PROJECT_NAME}
 )
+
+install(PROGRAMS scripts/eddy_client.py scripts/export_eddy_csv DESTINATION lib/${PROJECT_NAME})
 
 ament_export_include_directories(include)
 ament_export_libraries(eddy_driver_core)

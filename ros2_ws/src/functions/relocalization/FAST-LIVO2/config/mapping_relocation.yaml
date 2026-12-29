@@ -19,7 +19,7 @@
     time_check:
       # 启动时只读校验系统时钟同步状态；失败立即退出，不进入建图。
       # 关闭后仍可建图，但日期未经校验；不会自动联网校时或修改系统时间。
-      enabled: true
+      enabled: false
 
     # MID360 + IMU 算法配置；驱动和相机参数分别管理。
     common:
@@ -125,7 +125,7 @@
     pcd_save:
       # interval=-1 时退出写盘；可捕获异常也尽力保存此前有效观测。目录自动创建。
       # 启动时固定 map_MMDD_HHMM 前缀；正数间隔分段追加 _0001 等序号。
-      pcd_save_en:            true
+      pcd_save_en:            false
       # -1=初始化时随模式选择：无先验为0，有先验为2；也可显式选择0/1/2。
       # 0=局部 camera_init；1=各帧 IMU 系（不能直接叠图）；2=先验 map 系。
       type:                   -1

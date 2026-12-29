@@ -715,14 +715,21 @@
   function eddyProtocolLabel(device) {
     const p=device?.protocol;
     if (!p) return "";
+    const commands={1:"设置幅值",2:"设置频率",17:"查询幅值",18:"查询频率",19:"DDS 自检"};
+    const command=commands[p.request] || "指令";
     if (!p.open) return "涡流接口已断开";
+    if (p.outcome==="invalid") return command+"参数或命令无效";
+    if (p.outcome==="write_error") return command+"发送失败";
+    if (p.receive_only) return "纯接收模式";
+    if (p.outcome==="timeout") return command+"应答超时"+(p.command_timeout_ms?"（"+p.command_timeout_ms/1000+" 秒）":"");
     if (!p.replied) return "涡流接口已打开，等待匹配应答";
     if (p.reply===0xe0) {
-      const commands={1:"设置幅值",2:"设置频率",17:"查询幅值",18:"查询频率",19:"DDS 自检"};
       const stages=["","参数非法","写入失败","读取失败","寄存器读回不一致"];
       const hal=["成功","错误","忙","超时"];
-      return "设备已应答 · "+(commands[p.request] || "指令")+"失败 · "+(stages[p.stage] || "阶段 "+p.stage)+
-        " · "+(hal[p.status] || "状态 "+p.status)+" · "+(p.stage===4?"首个不一致字节索引 ":"附加信息 ")+p.detail;
+      const detail = p.stage===4 ? "首个不一致字节索引 "+p.detail :
+        [2,3].includes(p.stage) ? "错误标志 0x"+p.detail.toString(16).padStart(2,"0") : "附加信息 "+p.detail;
+      return "设备已应答 · "+command+"失败 · "+(stages[p.stage] || "阶段 "+p.stage)+
+        " · "+(hal[p.status] || "状态 "+p.status)+" · "+detail;
     }
     const names={17:"幅值读回",18:"频率读回",129:"幅值设置读回",130:"频率设置读回",147:"DDS 自检通过"};
     return "设备已应答 · "+(names[p.reply] || "收到控制响应")+
@@ -735,7 +742,22 @@
     const device=currentRecord(state.devices.eddy_current);
     const deviceData=device && assess(device,"eddy_current").fresh ? device.data : null;
     const protocol=eddyProtocolLabel(deviceData);
-    $("eddy-protocol").textContent=protocol ? protocol+" · 驱动累计采样 "+deviceData.protocol.sample_frames+" 帧" : "";
+    const parts=[];
+    if (protocol) {
+      const p=deviceData.protocol;
+      parts.push(protocol, "驱动累计采样 "+p.sample_frames+" 帧");
+      if (p.received_bytes!=null) parts.push("已收 "+p.received_bytes+" 字节，串口重同步丢弃 "+p.discarded_serial_bytes+" 字节");
+      for (const [key,label,unit] of [["amplitude","幅值",""],["frequency","频率"," Hz"]]) {
+        const requested=p[key+"_requested"], readback=p[key+"_readback"];
+        if (requested!=null || readback!=null) {
+          const values=[];
+          if (requested!=null) values.push("请求 "+requested+unit);
+          values.push(readback==null?"尚无成功读回":"最近成功读回 "+readback+unit);
+          parts.push(label+"（"+values.join("，")+"）");
+        }
+      }
+    }
+    $("eddy-protocol").textContent=parts.join(" · ");
     const frames=wave.history || state.eddySamples, live=!wave.history;
     $("eddy-live").disabled=live;
     const seek=$("eddy-seek");

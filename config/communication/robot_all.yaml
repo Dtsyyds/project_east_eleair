@@ -1,6 +1,6 @@
 # 底盘整合入口默认：三相机、MID360/IMU、涡流，同时保留 D405 候选循迹。
-# 雷达沿用已安装驱动的 MID360_config.json；涡流必须有稳定 /dev/eddy 别名。
-# 扩展口 1 为涡流 /dev/eddy，口 2 为测厚 /dev/emat，口 3 为底盘 /dev/duct_USB。
+# 雷达使用已安装驱动的 MID360s_config.json；涡流必须有稳定 /dev/eddy 别名。
+# 扩展坞 1 号口接底盘 /dev/duct_USB，2 号口接测厚 /dev/emat，涡流 /dev/eddy 按序列号识别。
 ros_domain_id: 77
 http_port: 8080
 websocket_port: 9001
@@ -41,6 +41,7 @@ record_topics:
 - /eddy/data
 - /eddy/channel_mean
 - /eddy/status
+- /eddy/link_status
 - /inspection/probe_state
 - /tf
 - /tf_static
@@ -63,6 +64,7 @@ hardware:
   start_fisheye: true
   start_d405: true
   start_mid360: true
+  mid360_config_path: /media/mcap_data/project_east_eleair_refactor/ros2_ws/install/livox_ros_driver2/share/livox_ros_driver2/config/MID360s_config.json
   publish_rough_extrinsics: false
   start_eddy: true
   start_sync: false

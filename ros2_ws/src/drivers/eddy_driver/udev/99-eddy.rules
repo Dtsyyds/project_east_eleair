@@ -1,2 +1,2 @@
-# RDK vehicle hub port 1: eddy-current USB serial adapter (1a86:55d3).
-SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="55d3", ENV{ID_PATH}=="platform-34000000.pcie-pci-0000:07:00.0-usb-0:1.1:1.0", SYMLINK+="eddy", GROUP="dialout", MODE="0660"
+# Match the vehicle eddy-current adapter by USB ID and serial number on any hub port.
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="55d3", ENV{ID_SERIAL_SHORT}=="5D2F028321", SYMLINK+="eddy", GROUP="dialout", MODE="0660"

@@ -10,6 +10,7 @@
 #include <eddy_driver/msg/eddy_frame.hpp>
 #include <eddy_driver/msg/eddy_channel_mean.hpp>
 #include <eddy_driver/msg/eddy_status.hpp>
+#include <eddy_driver/msg/eddy_link_status.hpp>
 #include <inspection_interfaces/msg/ultrasound_frame.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -60,7 +61,8 @@ struct TankInspectionRobot::Impl {
     uint64_t last_eddy_raw=0,last_eddy_mean=0,eddy_drops=0;
     uint64_t watchdog_stops=0;
     eddy_driver::msg::EddyStatus::ConstSharedPtr eddy_status;
-    Clock::time_point eddy_status_arrival{};
+    Clock::time_point eddy_status_arrival{}, eddy_link_arrival{};
+    eddy_driver::msg::EddyLinkStatus::ConstSharedPtr eddy_link;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr operation_pub;
     std::deque<std::string> operation_events;
     Json::Value operation_status;
@@ -108,14 +110,34 @@ struct TankInspectionRobot::Impl {
             if(name=="chassis")r["stamp_ns"]=Json::Value();
             r["evidence"]="ros_data_liveness_only";r["hardware_revalidated"]=false;
         }
-        if (eddy_status && std::chrono::duration<double>(Clock::now()-eddy_status_arrival).count() <= timeout) {
+        const auto now = Clock::now();
+        const bool link_fresh = eddy_link &&
+            std::chrono::duration<double>(now - eddy_link_arrival).count() <= timeout;
+        const bool status_fresh = eddy_status &&
+            std::chrono::duration<double>(now - eddy_status_arrival).count() <= timeout;
+        if (link_fresh || status_fresh) {
             auto& eddy = out["eddy_current"];
             auto& protocol = eddy["protocol"];
-            const auto& s = *eddy_status;
+            const auto& s = link_fresh ? eddy_link->status : *eddy_status;
             protocol["open"] = s.connected;
-            protocol["replied"] = s.connected && s.has_status;
+            bool replied = s.connected && s.has_status;
+            if (link_fresh) {
+                const auto& link = *eddy_link;
+                protocol["outcome"] = link.outcome;
+                protocol["request"] = link.request.command;
+                protocol["receive_only"] = link.receive_only;
+                protocol["command_timeout_ms"] = link.command_timeout_ms;
+                protocol["received_bytes"] = Json::UInt64(link.received_bytes);
+                protocol["discarded_serial_bytes"] = Json::UInt64(link.discarded_serial_bytes);
+                replied = replied && (link.outcome == "ok" || link.outcome == "device_error");
+                if (link.amplitude_requested) protocol["amplitude_requested"] = link.requested_amplitude;
+                if (link.frequency_requested) protocol["frequency_requested"] = link.requested_frequency;
+                if (link.amplitude_confirmed) protocol["amplitude_readback"] = s.current_amplitude;
+                if (link.frequency_confirmed) protocol["frequency_readback"] = s.current_frequency;
+            }
+            protocol["replied"] = replied;
             protocol["sample_frames"] = Json::UInt64(s.received_frames);
-            if (s.connected && s.has_status) {
+            if (replied) {
                 eddy["connection_state"] = "connected";
                 protocol["reply"] = s.last_status_cmd;
                 if (s.last_status_is_error) {
@@ -204,6 +226,16 @@ void TankInspectionRobot::init(rclcpp::Node* node) {
                 std::lock_guard<std::mutex> lock(d.mutex);
                 d.eddy_status = msg;
                 d.eddy_status_arrival = Clock::now();
+            }));
+    }
+    const auto link_topic = d.param<std::string>("eddy_link_status_topic", "/eddy/link_status");
+    if (!link_topic.empty()) {
+        d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyLinkStatus>(link_topic, 10,
+            [this](eddy_driver::msg::EddyLinkStatus::ConstSharedPtr msg) {
+                auto& d = *impl_;
+                std::lock_guard<std::mutex> lock(d.mutex);
+                d.eddy_link = msg;
+                d.eddy_link_arrival = Clock::now();
             }));
     }
     if(!raw.empty())d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyFrame>(raw,sensor_qos,

@@ -3,7 +3,7 @@
   "serial_number": "046041920527",
   "values": {
     "auto_exposure": false,
-    "exposure_time_us": 120000.0,
+    "exposure_time_us": 30000.0,
     "analog_gain": 8.0,
     "ae_target": 70,
     "white_balance": "off",
@@ -14,5 +14,5 @@
     "gamma": 100,
     "contrast": 100
   },
-  "saved_at": "2026-11-07T16:24:51+0800"
+  "saved_at": "2026-12-15T10:08:23+0800"
 }

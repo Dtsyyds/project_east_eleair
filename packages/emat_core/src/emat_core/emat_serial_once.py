@@ -87,34 +87,43 @@ def trace(enabled: bool, label: str, payload: bytes) -> None:
 
 
 def expect_ack(port: BinaryIO, expected: bytes, timeout_s: float, operation: str, trace_enabled: bool) -> None:
-    actual = read_exactly(port, 1, timeout_s)
+    stage = {"start": "启动", "clear": "清零"}.get(operation, operation)
+    try:
+        actual = read_exactly(port, 1, timeout_s)
+    except ReadTimeout as error:
+        raise ReadTimeout(f"电磁超声{stage}应答超时，{timeout_s * 1000:g} ms 内未收到 {expected.hex().upper()}") from error
     trace(trace_enabled, f"RX {operation} ACK", actual)
     if actual != expected:
-        raise ProtocolError(
-            f"{operation} ACK mismatch: expected {expected.hex()}, got {actual.hex()}"
-        )
+        raise ProtocolError(f"电磁超声{stage}应答不符，期望 {expected.hex().upper()}，收到 {actual.hex().upper()}")
 
 
 def run_start(port: BinaryIO, args: argparse.Namespace) -> TransactionResult:
     started_at = time.monotonic_ns()
+    # This board emits a delayed burst after the serial port opens. A flush at
+    # open alone can miss it. Discard only before issuing the first command.
+    pause(1800)
+    for _ in range(5):
+        port.reset_input_buffer()
+        pause(300)
+        if not port.in_waiting:
+            break
+    else:
+        raise ProtocolError("电磁超声串口持续收到主动上报数据，未发送启动命令")
 
-    # STARTING: only a strict 0x01 is an ACK in this state.
-    trace(args.raw_hex_trace, "TX start", START_COMMAND)
-    write_exactly(port, START_COMMAND, args.write_timeout_ms / 1000.0)
-    expect_ack(port, START_ACK, args.ack_timeout_ms / 1000.0, "start", args.raw_hex_trace)
-    pause(args.inter_command_delay_ms)
-
-    cleared = False
-    # Every start clears the read address.  Only a strict 0x02 is accepted in
-    # CLEARING state; the subsequent acquire starts reading at address zero.
-    trace(args.raw_hex_trace, "TX clear", CLEAR_COMMAND)
-    write_exactly(port, CLEAR_COMMAND, args.write_timeout_ms / 1000.0)
-    expect_ack(port, CLEAR_ACK, args.ack_timeout_ms / 1000.0, "clear", args.raw_hex_trace)
-    cleared = True
-    pause(args.inter_command_delay_ms)
+    for operation, stage, command, expected in (
+        ("start", "启动", START_COMMAND, START_ACK),
+        ("clear", "清零", CLEAR_COMMAND, CLEAR_ACK),
+    ):
+        trace(args.raw_hex_trace, f"TX {operation}", command)
+        write_exactly(port, command, args.write_timeout_ms / 1000.0)
+        expect_ack(port, expected, args.ack_timeout_ms / 1000.0, operation, args.raw_hex_trace)
+        pause(args.inter_command_delay_ms)
+        pending = port.in_waiting
+        if pending:
+            raise ProtocolError(f"电磁超声{stage}应答后又收到 {pending} 个字节，无法确认下一条命令的应答边界")
 
     latency_us = (time.monotonic_ns() - started_at) // 1_000
-    return TransactionResult(data=None, latency_us=latency_us, cleared=cleared)
+    return TransactionResult(data=None, latency_us=latency_us, cleared=True)
 
 
 def run_acquire(port: BinaryIO, args: argparse.Namespace) -> TransactionResult:

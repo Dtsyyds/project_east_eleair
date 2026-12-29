@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 from inspection_runtime.paths import project_root, config_path, runtime_root
 import subprocess
@@ -37,12 +38,27 @@ def test_mapping_profile_bandwidth_is_separate_from_raw_mid360():
     assert plan["components_MBps"]["d405"] == 0.0
 
 
-def test_w6_eddy_group_includes_real_raw_frame_and_status():
-    manager = (migrated("physic_bev/scripts/vehicle_collection_manager.py")).read_text()
-    startup = (migrated("physic_bev/scripts/start_vehicle_collection.sh")).read_text()
-    assert 'eddy["/eddy/data"]' in manager
-    assert '"eddy_driver/msg/EddyFrame"' in manager
+def test_w6_eddy_group_includes_real_raw_frame_and_status(tmp_path, monkeypatch):
+    manager = _load("vehicle_collection_manager.py")
+    expected = {
+        "/eddy/data": "eddy_driver/msg/EddyFrame",
+        "/eddy/status": "eddy_driver/msg/EddyStatus",
+        "/eddy/link_status": "eddy_driver/msg/EddyLinkStatus",
+        "/eddy/channel_mean": "eddy_driver/msg/EddyChannelMean",
+    }
+    monkeypatch.setattr(manager, "discover_topics", lambda: {**expected, "/eddy/cmd": "eddy_driver/msg/EddyCommand"})
+    monkeypatch.setattr(manager, "topic_verbose", lambda topic: {})
+    (tmp_path / "logs").mkdir()
+    for profile in ("mapping_eddy", "vehicle_multisensor_split_recorders"):
+        (tmp_path / "run_manifest.json").write_text(json.dumps({"collection_profile": profile}))
+        assert manager.inventory(SimpleNamespace(run_dir=tmp_path)) == 0
+        inventory = json.loads((tmp_path / "topic_inventory.json").read_text())
+        assert inventory["record_groups"]["eddy"] == expected
+        assert (tmp_path / "logs/eddy_topics.txt").read_text().splitlines() == sorted(expected)
+
+    startup = migrated("physic_bev/scripts/start_vehicle_collection.sh").read_text()
     assert '.record_groups.eddy["/eddy/data"] == "eddy_driver/msg/EddyFrame"' in startup
+    assert '.record_groups.eddy["/eddy/status"] == "eddy_driver/msg/EddyStatus"' in startup
 
 
 def test_runtime_monitor_uses_raw_callbacks_for_large_messages():

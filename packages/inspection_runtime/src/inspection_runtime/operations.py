@@ -656,10 +656,7 @@ class Operations:
         args = SimpleNamespace(raw_hex_trace=False, write_timeout_ms=500, ack_timeout_ms=500, inter_command_delay_ms=800)
         data = bytearray()
         with serial.Serial(str(device), baudrate=int(settings["baudrate"]), timeout=.05, write_timeout=.5, exclusive=True) as port:
-            try:
-                self.serial_api.run_start(port, args)
-            except self.serial_api.ReadTimeout as error:
-                raise RuntimeError("电磁超声启动/清零应答超时，请检查设备供电和串口连接") from error
+            self.serial_api.run_start(port, args)
             interval = float(settings["read_interval_ms"]) / 1000
             if not math.isfinite(interval) or interval < 0:
                 raise ValueError("读取间隔无效")
