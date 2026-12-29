@@ -1,0 +1,28 @@
+#eddy-panel { font-size: 12px; font-variant-numeric: tabular-nums; }
+#eddy-panel .head { margin-bottom: 8px; }
+#eddy-panel .eddy-row { display: flex; align-items: center; gap: 6px 9px; flex-wrap: wrap; }
+#eddy-panel :is(button,select) { padding: 5px 8px; min-height: 32px; font-size: 12px; }
+#eddy-panel :is(label,summary,small,.eddy-export) { color: var(--muted); }
+#eddy-panel label { display: flex; gap: 6px; align-items: center; }
+#eddy-panel summary { cursor: pointer; margin-top: 6px; }
+#eddy-panel #eddy-state[data-live="true"] { color: var(--good); }
+#eddy-panel #eddy-legend { display: grid; grid-template-columns: repeat(auto-fit,minmax(50px,1fr)); gap: 5px; margin: 10px 0; }
+#eddy-panel #eddy-legend button { min-height: 28px; padding: 3px; background: var(--panel2); outline: none; }
+#eddy-panel #eddy-legend button:focus-visible { outline: 2px solid var(--focus); }
+#eddy-panel #eddy-legend button[aria-pressed="true"] { color: var(--trace); border-color: var(--trace); }
+#eddy-panel #eddy-legend button[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+#eddy-plot { position: relative; }
+#eddy-panel #eddy-chart { display: block; height: 364px; touch-action: pan-y; cursor: crosshair; }
+#eddy-panel #eddy-chart.raw { height: 412px; }
+#eddy-cursor { position: absolute; top: 8px; bottom: 24px; border-left: 1px dashed var(--muted); pointer-events: none; }
+#eddy-tooltip { position: absolute; z-index: 1; pointer-events: none; background: var(--panel2); padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.55 monospace; white-space: pre-line; }
+#eddy-warning { color: var(--warn); margin: 6px 0; overflow-wrap: anywhere; }
+#eddy-panel .eddy-scrub { margin-top: 4px; }
+#eddy-panel #eddy-seek { min-width: 0; flex: 1; min-height: 26px; padding: 0; accent-color: var(--cyan); }
+#eddy-panel #eddy-meta { margin: 2px 0 8px; }
+#eddy-panel #eddy-protocol { font-size: 12px; margin: 6px 0 0; }
+#eddy-panel .eddy-export { border-top: 1px solid var(--line); padding-top: 10px; }
+#eddy-panel #eddy-export-status:empty { display: none; }
+@media (pointer: coarse) {
+  #eddy-panel :is(button,select), #eddy-panel #eddy-legend button { min-height: 40px; }
+}

@@ -18,7 +18,10 @@
 <script defer="" src="vision.js?v=20261202-vision"></script>
 <script defer="" src="vehicle_model.js?v=20261109-r6-full-restored"></script>
 <script defer="" src="lidar_preview.js?v=20261109-r6-full-restored"></script>
-<script defer="" src="console.js?v=20261209-eddy-serial"></script>
+<link rel="stylesheet" href="eddy_waveform.css?v=20261229"/>
+<script defer src="eddy_signal.js?v=20261229"></script>
+<script defer src="eddy_waveform.js?v=20261229"></script>
+<script defer src="console.js?v=20261229-eddy-waveform"></script>
 <link href="takeover_notice.css?v=20261110-merged" rel="stylesheet"/>
 <script defer src="takeover_notice.js?v=20261110-merged"></script>
 <script defer src="robot_embed.js?v=20261202-vision"></script>
@@ -151,12 +154,36 @@
 <div class="trajectory-wrap"><canvas aria-label="机器人二维位姿轨迹" id="trajectory"></canvas></div>
 <p class="mono muted" id="pose-meta">坐标系、轴方向与源时间待回包；未注册到罐体资产坐标。</p>
 </section>
-<section class="panel"><div class="head"><h2>涡流通道波形</h2><button type="button" id="eddy-live" disabled>回到实时</button></div>
-<p class="muted" id="eddy-protocol" role="status"></p>
-<div aria-label="高亮通道" class="chart-legend" id="eddy-legend"></div>
-<canvas aria-label="八通道波形，点击通道高亮，向右拖动回看" class="chart" id="eddy-chart" style="height:280px;touch-action:none;cursor:grab"></canvas>
-<label>浏览历史帧 <input id="eddy-seek" type="range" min="0" max="0" value="0" disabled></label>
-<small>点击波形高亮通道，向右拖动回看较早的帧。</small><p class="muted" id="eddy-meta">等待涡流数据</p></section></div>
+<section class="panel" id="eddy-panel" aria-labelledby="eddy-title">
+  <div class="head"><h2 id="eddy-title">涡流通道波形</h2>
+    <div class="eddy-row"><span id="eddy-state" class="muted">等待数据</span>
+      <button type="button" id="eddy-live" disabled>暂停回看</button></div>
+  </div>
+  <div class="eddy-row eddy-tools">
+    <label>显示 <select id="eddy-mode"><option value="physical">幅值 / 相位</option><option value="raw">原始电压</option></select></label>
+    <label>窗口 <select id="eddy-window"><option value="0.1">0.1 秒</option><option value="1" selected>1 秒</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="custom" hidden disabled>自定义</option></select></label>
+    <label>量程 <select id="eddy-scale"><option value="auto">自动</option><option value="fixed">固定</option></select></label>
+    <button type="button" class="quiet" id="eddy-all">全选</button>
+  </div>
+  <div aria-label="显示或隐藏通道" class="chart-legend" id="eddy-legend"></div>
+  <div id="eddy-plot">
+    <canvas aria-label="涡流波形，滚轮缩放，水平拖动回看" class="chart" id="eddy-chart"></canvas>
+    <div id="eddy-cursor" hidden></div><div id="eddy-tooltip" hidden></div>
+  </div>
+  <div id="eddy-warning" role="status" hidden></div>
+  <label class="eddy-scrub">历史<input aria-label="浏览历史波形" id="eddy-seek" type="range" min="0" max="0" value="0" disabled/>最新</label>
+  <p class="muted" id="eddy-meta">等待涡流数据</p>
+  <div class="eddy-row eddy-export">
+    <span>当前窗口 · 全部 8 路</span>
+    <button type="button" id="eddy-raw-csv" disabled>原始 mV CSV</button>
+    <button type="button" id="eddy-physical-csv" disabled>幅相 CSV</button>
+  </div>
+  <small id="eddy-export-status" role="status"></small>
+  <details><summary>操作与设备参数</summary>
+    <small>点击通道切换可见性，双击单独查看。滚轮缩放，拖动回看，悬停读取采样值。时间按 10 kHz 采样点计算，缺口不连线。CSV 保留窗口内收到的全部采样，时间从窗口起点计算。</small>
+    <p class="muted" id="eddy-protocol"></p>
+  </details>
+</section></div>
 </section><section aria-labelledby="title-collection" class="view" id="view-collection"><div class="page-heading"><div><span class="eyebrow">DATA ACQUISITION</span><h2 id="title-collection">采集任务</h2></div><p>任务预检、采集进度与封存校验</p></div>
 <details class="panel" id="mission-status-panel"><summary>区域任务 · 离线/影子状态（默认关闭）</summary>
 <p id="mission-state" role="status">任务功能未启用；原采集流程保持可用。</p>

@@ -42,7 +42,7 @@
     pose:null, trajectory:[], trajectoryFrame:null, bridge:null, control:null, storage:null, task:null, measurement:null,
     tracking:null, trackingByFrame:new Map(), events:[], history:[], alerts:new Map(), acknowledged:new Set(),
     response:null, logs:[], requests:new Map(), requestHistory:[], uncertainActions:new Set(),
-    eddySamples:[], streams:Object.create(null), lifecycleDiscards:0
+    streams:Object.create(null), lifecycleDiscards:0
   };
   let socket = null, retryTimer = null, retryDelay = 1000, renderTimer = null, sequence = 0;
   let pageReconnectWanted = false, restoringReadStateFor = 0;
@@ -81,7 +81,7 @@
     window.VisionControls.reset();
     window.ModelWorkbench.reset();
     window.MissionStatus.reset();
-    resetWave();
+    eddy.reset();
     state.connectionId++;
     state.capabilities = null; state.capabilitiesAt = null; state.mode = null; state.bridge = null;
     state.task = null; state.measurement = null; state.storage = null;
@@ -324,26 +324,7 @@
   function acceptHistory(values) {if (Array.isArray(values)) state.history = C.redact(values.slice(0, 100));}
 
   // Freeze the visible history while the live buffer continues collecting frames.
-  const wave = {history:null, index:0, channel:null, drag:null, kind:null};
-  function resetWave() {
-    state.eddySamples.length=0;
-    Object.assign(wave,{history:null,index:0,channel:null,drag:null,kind:null});
-    $("eddy-legend").replaceChildren();
-  }
-
-  function acceptEddy(value) {
-    if (!C.isObject(value)) return false;
-    const n=value.channel_count, count=value.samples_per_channel;
-    const raw=n===8 && count===20 && Array.isArray(value.data) &&
-      value.data.length===n*count && value.data.every(C.finite);
-    if (!raw && !(Array.isArray(value.channel_mean) && value.channel_mean.length &&
-                  value.channel_mean.length<=8 && value.channel_mean.every(C.finite))) return false;
-    const kind=raw?"raw":"mean";
-    if (wave.kind!==kind) resetWave();
-    wave.kind=kind;
-    C.boundedPush(state.eddySamples,value,600);
-    return true;
-  }
+  const eddy = window.EddyWaveform.mount(theme);
 
   function acceptTracking(value) {
     if (!C.isObject(value)) return;
@@ -389,6 +370,11 @@
     if (packet.header.robot_id !== state.robotId && packet.payload.robot_id !== state.robotId) {state.foreign++;return;}
     state.rx++; state.lastPacket = monoNow();
     const payload = packet.payload, kind = packet.header.msg_type;
+    // Dedicated waveform batches schedule only their own Canvas repaint.
+    if (kind === "sensor_data" && C.isObject(payload.eca) && Object.keys(payload).length === 1) {
+      eddy.receive(payload.eca);
+      return;
+    }
     window.CameraTuning.receive(packet);
     window.VisionControls.receive(packet);
     window.ModelWorkbench.receive(packet);
@@ -416,7 +402,7 @@
     if (payload.event || payload.events) acceptEvents(payload.event || payload.events);
     if (Array.isArray(payload.history)) acceptHistory(payload.history);
     if (C.isObject(payload.tracking_result)) acceptTracking(payload.tracking_result);
-    if (!acceptEddy(payload.eca?.raw)) acceptEddy(payload.eca?.mean || payload.eddy_mean);
+    if (payload.eca || payload.eddy_mean) eddy.receive(payload.eca || {mean:payload.eddy_mean});
     if (kind === "status_update") {
       if (C.isObject(payload.devices)) updateDevices(payload.devices);
       if (C.isObject(payload.streams)) updateStreamHealth(payload.streams);
@@ -429,7 +415,7 @@
       if (C.isObject(payload.video)) receiveVideo(payload.video);
       if (C.isObject(payload.lidar_cloud)) {window.LidarPreview.update(state.connected,state.connectionId);window.LidarPreview.receive(payload.lidar_cloud);}
       if (C.isObject(payload.lidar) || C.isObject(payload.pose)) acceptPose(payload.lidar || payload.pose);
-      if (C.isObject(payload.channel_mean)) acceptEddy(payload);
+      if (Array.isArray(payload.channel_mean)) eddy.receive({mean:payload});
     } else if (kind === "response" || kind === "job_update" || kind === "task_update" || kind === "event_update") {
       const correlated = settleRequest(payload);
       state.response = record(payload, true); $("response").textContent = JSON.stringify(C.redact(payload), null, 2);
@@ -737,8 +723,6 @@
   }
 
   function drawEddy() {
-    const canvas=$("eddy-chart"), {context:ctx,width,height,ratio}=setupCanvas(canvas);
-    ctx.clearRect(0,0,width,height);
     const device=currentRecord(state.devices.eddy_current);
     const deviceData=device && assess(device,"eddy_current").fresh ? device.data : null;
     const protocol=eddyProtocolLabel(deviceData);
@@ -758,105 +742,7 @@
       }
     }
     $("eddy-protocol").textContent=parts.join(" · ");
-    const frames=wave.history || state.eddySamples, live=!wave.history;
-    $("eddy-live").disabled=live;
-    const seek=$("eddy-seek");
-    seek.max=Math.max(0,frames.length-1);
-    const index=live?frames.length-1:wave.index;
-    seek.value=Math.max(0,index); seek.disabled=frames.length<2;
-    if (!frames.length) {
-      $("eddy-meta").textContent="等待涡流数据";
-      return;
-    }
-    const frame=frames[index], raw=wave.kind==="raw";
-    const channels=raw?frame.channel_count:frame.channel_mean.length;
-    const legend=$("eddy-legend");
-    if (legend.childElementCount!==channels) {
-      legend.replaceChildren(...Array.from({length:channels},(_,ch)=>{
-        const button=document.createElement("button");
-        button.type="button";button.textContent="CH"+(ch+1)+(ch%2===0?" 幅值差":" 相位差");button.style.color=theme.channels[ch];
-        button.onclick=()=>selectEddy(ch);
-        return button;
-      }));
-    }
-    const left=32*ratio, right=width-6*ratio, lane=height/channels;
-    const windowSize=raw?8:80;
-    const windowFrames=frames.slice(Math.max(0,index-windowSize+1),index+1);
-    let selectedRange="";
-    for(let ch=0;ch<channels;ch++) {
-      const selected=wave.channel===ch;
-      legend.children[ch].setAttribute("aria-pressed",String(selected));
-      const values=raw?windowFrames.flatMap(f=>Array.from({length:f.samples_per_channel},(_,i)=>f.data[i*channels+ch])):
-        windowFrames.map(f=>f.channel_mean[ch]);
-      const valid=values.filter(C.finite);
-      if(!valid.length)continue;
-      const lo=Math.min(...valid),hi=Math.max(...valid),mid=(lo+hi)/2;
-      const range=Math.max(hi-lo,1),center=(ch+.5)*lane;
-      if(selected)selectedRange=" · CH"+(ch+1)+" "+lo.toFixed(1)+" 至 "+hi.toFixed(1)+(raw?" mV":"");
-      ctx.globalAlpha=wave.channel===null||selected?1:.36;
-      ctx.fillStyle=ctx.strokeStyle=theme.channels[ch];ctx.font=(10*ratio)+"px sans-serif";
-      ctx.fillText("CH"+(ch+1),2*ratio,center+3*ratio);
-      ctx.lineWidth=(selected?2.6:1.4)*ratio;ctx.lineJoin="round";ctx.beginPath();
-      let started=false;
-      values.forEach((v,i)=>{
-        if(!C.finite(v)){started=false;return;}
-        const slots=raw?windowSize*frame.samples_per_channel:values.length;
-        const x=left+(slots-values.length+i)*(right-left)/Math.max(slots-1,1), y=center-(v-mid)/range*lane*.75;
-        if(started)ctx.lineTo(x,y);else ctx.moveTo(x,y);
-        if(values.length===1)ctx.lineTo(x+ratio,y);
-        started=true;
-      });
-      ctx.stroke();
-    }
-    ctx.globalAlpha=1;
-    $("eddy-meta").textContent=(live?"实时":"历史")+" · "+(raw?"原始波形 · "+windowFrames.length+" 帧 × 20 点/通道 · mV":"通道均值趋势 · 最近 80 帧以内")+
-      " · 各通道独立缩放"+selectedRange+" · 时间戳 "+valueText(C.stamp(frame.stamp_ns));
-  }
-
-  function selectEddy(channel) {
-    wave.channel=wave.channel===channel?null:channel;
-    drawEddy();
-  }
-
-  function freezeEddy() {
-    if(!wave.history && state.eddySamples.length) {
-      wave.history=state.eddySamples.slice();
-      wave.index=wave.history.length-1;
-    }
-  }
-
-  function bindEddy() {
-    const canvas=$("eddy-chart");
-    $("eddy-live").onclick=()=>{wave.history=null;drawEddy();};
-    $("eddy-seek").oninput=event=>{
-      const index=Number(event.target.value);
-      freezeEddy();wave.index=index;drawEddy();
-    };
-    canvas.onpointerdown=e=>{
-      if(e.button!==0 || !state.eddySamples.length || wave.drag)return;
-      wave.drag={id:e.pointerId,x:e.clientX,moved:false};
-      canvas.setPointerCapture(e.pointerId);
-    };
-    canvas.onpointermove=e=>{
-      const drag=wave.drag;
-      if(!drag || drag.id!==e.pointerId)return;
-      const dx=e.clientX-drag.x;
-      if(!drag.moved && Math.abs(dx)<4)return;
-      if(!drag.moved){freezeEddy();drag.index=wave.index;drag.moved=true;}
-      wave.index=Math.max(0,Math.min(wave.history.length-1,drag.index-Math.round(dx/5)));
-      drawEddy();
-    };
-    canvas.onpointerup=e=>{
-      const drag=wave.drag;
-      if(!drag || drag.id!==e.pointerId)return;
-      wave.drag=null;
-      if(!drag.moved) {
-        const rect=canvas.getBoundingClientRect(), count=$("eddy-legend").childElementCount;
-        const channel=Math.floor((e.clientY-rect.top)*count/rect.height);
-        if(channel>=0 && channel<count)selectEddy(channel);
-      }
-    };
-    canvas.onlostpointercapture=()=>{wave.drag=null;};
+    eddy.update(state.connected);
   }
 
   function fillDefinitionList(node, entries) {
@@ -1128,7 +1014,7 @@
     else if(location.hostname){const host=location.hostname.includes(":")?"["+location.hostname+"]":location.hostname;$("endpoint").value=(location.protocol==="https:"?"wss://":"ws://")+host+":9001";}
   }
 
-  buildDeviceCards();bindUi();bindEddy();window.TankReplay.init({send:sendOperation,gate:operationGate,inFlight:actionInFlight,taskStatus:()=>state.task?.data?.status});initializeEndpoint();updateConnectionUi("未连接","warn");startRenderLoop();render();
+  buildDeviceCards();bindUi();window.TankReplay.init({send:sendOperation,gate:operationGate,inFlight:actionInFlight,taskStatus:()=>state.task?.data?.status});initializeEndpoint();updateConnectionUi("未连接","warn");startRenderLoop();render();
   if(location.protocol!=="file:")connect();
   window.tankConsole=Object.freeze({snapshot,version:"TANK-CONSOLE-DELIVERY-V1"});
 })();

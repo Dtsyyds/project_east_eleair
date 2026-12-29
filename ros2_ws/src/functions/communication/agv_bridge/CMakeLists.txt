@@ -14,6 +14,7 @@ find_package(agv_protocol REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
 find_package(Boost REQUIRED COMPONENTS system thread)
 find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 find_package(eddy_driver REQUIRED)
 find_package(inspection_interfaces REQUIRED)
@@ -40,8 +41,8 @@ ament_target_dependencies(${PROJECT_NAME}
   agv_protocol
 )
 
-target_link_libraries(${PROJECT_NAME} agv_protocol::agv_protocol ${OpenCV_LIBS})
-target_include_directories(${PROJECT_NAME} PRIVATE ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(${PROJECT_NAME} agv_protocol::agv_protocol ${OpenCV_LIBS} ${ZLIB_LIBRARIES})
+target_include_directories(${PROJECT_NAME} PRIVATE ${OpenCV_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS})
 
 # 创建独立 WebSocket 桥接节点
 add_executable(websocket_bridge_node src/websocket_bridge_node.cpp)
@@ -88,6 +89,8 @@ ament_export_dependencies(
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  add_executable(test_eddy_waveform test/test_eddy_waveform.cpp)
+  add_test(NAME eddy_waveform COMMAND test_eddy_waveform)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(inspection_bridge_e2e test/test_inspection_bridge.py TIMEOUT 90)
   ament_add_pytest_test(lidar_preview_e2e test/test_lidar_preview.py TIMEOUT 30)

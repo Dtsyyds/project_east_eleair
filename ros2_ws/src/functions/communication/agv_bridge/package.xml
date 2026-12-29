@@ -18,6 +18,7 @@
   <depend>eddy_driver</depend>
   <depend>inspection_interfaces</depend>
   <depend>libopencv-dev</depend>
+  <depend>zlib</depend>
   <depend>openssl</depend>
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>python3-websockets</test_depend>

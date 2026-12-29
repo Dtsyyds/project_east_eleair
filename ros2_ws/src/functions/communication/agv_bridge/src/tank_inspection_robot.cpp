@@ -1,5 +1,7 @@
 #include "agv_bridge/tank_inspection_robot.hpp"
 #include "agv_bridge/lidar_preview.hpp"
+#include "eddy_waveform.hpp"
+#include <zlib.h>
 #include <sensor_msgs/msg/image.hpp>
 #include <livox_ros_driver2/msg/custom_msg.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -45,6 +47,7 @@ struct TankInspectionRobot::Impl {
     std::map<std::string,State> states;
     std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions;
     std::map<std::string,sensor_msgs::msg::Image::ConstSharedPtr> images;
+    EddyWaveform waveform;
     eddy_driver::msg::EddyFrame::ConstSharedPtr eddy_raw;
     eddy_driver::msg::EddyChannelMean::ConstSharedPtr eddy_mean;
     std::map<std::string,uint64_t> last_preview, preview_drops;
@@ -238,11 +241,14 @@ void TankInspectionRobot::init(rclcpp::Node* node) {
                 d.eddy_link_arrival = Clock::now();
             }));
     }
-    if(!raw.empty())d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyFrame>(raw,sensor_qos,
+    if(!raw.empty())d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyFrame>(raw,rclcpp::SensorDataQoS().keep_last(256),
         [this](eddy_driver::msg::EddyFrame::ConstSharedPtr msg) {auto& d=*impl_;std::lock_guard<std::mutex> lock(d.mutex);
             d.mark("eddy_raw",msg->header,msg->channel_count==8&&msg->samples_per_channel==20,"invalid_channel_sample_contract");
             d.states["eddy_current"]=d.states["eddy_raw"];
-            if(d.states["eddy_raw"].valid)d.eddy_raw=msg;
+            if(d.states["eddy_raw"].valid) {
+                d.waveform.push(msg->sequence,stamp(msg->header),msg->data);
+                d.eddy_raw=msg;  // latest frame remains available to older consoles
+            } else d.waveform.invalidate();
         }));
     if(!mean.empty())d.subscriptions.push_back(node->create_subscription<eddy_driver::msg::EddyChannelMean>(mean,sensor_qos,
         [this](eddy_driver::msg::EddyChannelMean::ConstSharedPtr msg) {auto& d=*impl_;std::lock_guard<std::mutex> lock(d.mutex);
@@ -356,6 +362,8 @@ std::vector<std::string> TankInspectionRobot::generateReports(agv_protocol::Comm
     auto& d=*impl_;std::vector<std::string> result;
     std::map<std::string,sensor_msgs::msg::Image::ConstSharedPtr> pending;
     std::map<std::string,uint64_t> pending_received,pending_accepted,pending_dropped;
+    EddyWaveform::Batch waveform;
+    uint64_t waveform_breaks=0,waveform_overflows=0;
     eddy_driver::msg::EddyFrame::ConstSharedPtr pending_raw;
     eddy_driver::msg::EddyChannelMean::ConstSharedPtr pending_mean;
     livox_ros_driver2::msg::CustomMsg::ConstSharedPtr pending_lidar;
@@ -389,17 +397,24 @@ std::vector<std::string> TankInspectionRobot::generateReports(agv_protocol::Comm
             o["angle"]=std::atan2(2*(q.w*q.z+q.x*q.y)/norm,1-2*(q.y*q.y+q.z*q.z)/norm);
             o["angle_unit"]="rad";o["position_unit"]="m";o["asset_coordinate_valid"]=false;
         }
-        if(now>=d.next_eddy) {
+        }
+        // Waveform batching has its own clock, independent of the 5 Hz status timer.
+        if (d.next_eddy==Clock::time_point{} || now+std::chrono::milliseconds(2)>=d.next_eddy) {
             if(d.eddy_raw && d.states["eddy_raw"].accepted!=d.last_eddy_raw) {
                 if(d.states["eddy_raw"].accepted>d.last_eddy_raw+1)d.eddy_drops+=d.states["eddy_raw"].accepted-d.last_eddy_raw-1;
                 d.last_eddy_raw=d.states["eddy_raw"].accepted;pending_raw=d.eddy_raw;
+                waveform=d.waveform.take();
+                waveform_breaks=d.waveform.breaks();
+                waveform_overflows=d.waveform.overflows();
             }
             if(d.eddy_mean && d.states["eddy_mean"].accepted!=d.last_eddy_mean) {
                 if(d.states["eddy_mean"].accepted>d.last_eddy_mean+1)d.eddy_drops+=d.states["eddy_mean"].accepted-d.last_eddy_mean-1;
                 d.last_eddy_mean=d.states["eddy_mean"].accepted;pending_mean=d.eddy_mean;
             }
-            d.next_eddy=now+std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1/d.max_eddy_fps));
-        }
+            const auto period=std::chrono::duration_cast<Clock::duration>(
+                std::chrono::duration<double>(1/d.max_eddy_fps));
+            if(d.next_eddy==Clock::time_point{} || now-d.next_eddy>=period) d.next_eddy=now;
+            d.next_eddy+=period;
         }
         // A report timer can wake a fraction early relative to an equal-rate
         // preview deadline (for example both are 200 ms at 5 Hz).  Without a
@@ -440,6 +455,22 @@ std::vector<std::string> TankInspectionRobot::generateReports(agv_protocol::Comm
     if(pending_raw || pending_mean) {
         Json::Value envelope;auto& e=envelope["eca"];
         e["preview_dropped"]=Json::UInt64(d.eddy_drops);e["visualization_only"]=true;
+        // Compress after releasing the state lock. One bounded batch carries
+        // both peak locations for plotting and exact samples for CSV/inspection.
+        if(!waveform.empty()) {
+            const auto packed=EddyWaveform::pack(waveform);
+            uLongf size=compressBound(packed.size());
+            std::vector<uint8_t> zipped(size);
+            if(compress2(zipped.data(),&size,packed.data(),packed.size(),Z_BEST_SPEED)==Z_OK) {
+                auto& w=e["waveform"];
+                w["encoding"]="eddy-v1-zlib";
+                w["sample_hz"]=10000;
+                w["frames"]=Json::UInt(waveform.size());
+                w["breaks"]=Json::UInt64(waveform_breaks);
+                w["overflows"]=Json::UInt64(waveform_overflows);
+                w["data"]=websocketpp::base64_encode(zipped.data(),size);
+            }
+        }
         if(pending_raw) {
             auto& raw=e["raw"];raw=headerJson(pending_raw->header);raw["sequence"]=pending_raw->sequence;
             raw["samples_per_channel"]=pending_raw->samples_per_channel;raw["channel_count"]=pending_raw->channel_count;
